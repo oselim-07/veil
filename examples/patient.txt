@@ -1,1 +1,6 @@
-Patient Max, born 12.03.1985, mail max@clinic.de, password: hunter2
+Patient: Max, born 12.03.1985
+Insurance ID: A123456789
+IBAN: DE89 3704 0044 0532 0130 00
+Contact: max@clinic.de, +49 170 1234567
+Referred by Anna Müller (PAT-123456)
+db password: hunter2
