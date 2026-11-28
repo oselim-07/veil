@@ -55,6 +55,7 @@
     <div class="card"><h3>Wraps any command</h3><p><code>veil run -- cat patient.txt</code> runs the command and cleans the output. The exit code is preserved.</p></div>
     <div class="card"><h3>Audit report</h3><p><code>--report</code> shows how many items of each type were hidden. Counts only, never the data.</p></div>
     <div class="card"><h3>Your own rules</h3><p>A <code>veil.toml</code> file adds names and custom ID formats, such as your clinic's patient numbers.</p></div>
+    <div class="card"><h3>Scan files and Git changes</h3><p><code>veil scan</code> checks a folder or the files you changed and reports file, line and type as text, JSON or Markdown. It exits with code 1 when it finds something, so it fits into checks before a commit.</p></div>
   </div>
 </section>
 
@@ -113,7 +114,7 @@ name: 2</code></pre>
 
 <section id="roadmap">
   <h2>Roadmap</h2>
-  <p>JSON report export, a hook for supported coding agents, and more rule packs for European data formats.</p>
+  <p>A hook for supported coding agents, a strict mode, and more rule packs for European data formats.</p>
 </section>
 
 <footer>

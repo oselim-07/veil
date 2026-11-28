@@ -1,0 +1,100 @@
+# Veil: problem, requirements and design
+
+## 1. Problem
+
+AI coding agents run terminal commands and read their output. That output can contain personal and health data: patient names, insurance numbers, IBANs, emails, passwords. Once an agent has read it, the data is in a third-party tool. Checking every command output by hand is not realistic, so the step needs to be automated.
+
+Target users: developers and data teams in European health-tech and clinics who use AI coding agents on projects that touch personal data.
+
+## 2. Requirements
+
+### Functional
+
+| ID | Requirement | Status |
+|---|---|---|
+| F1 | Detect and replace emails, IBANs, insurance IDs, dates, phone numbers and secrets with typed placeholders | Done |
+| F2 | `veil run -- <command>` runs a command, cleans its stdout and stderr, and keeps the exit code | Done |
+| F3 | Pipe mode: clean text read from standard input | Done |
+| F4 | `--report` prints how many items of each type were hidden (counts only, never the data) | Done |
+| F5 | `veil.toml` config: custom regex rules and a list of names; `--config <file>` to choose the file | Done |
+| F6 | JSON and Markdown reports (through the scan command) | Done |
+| F7 | Strict mode that hides more aggressively | Planned |
+| F8 | Hook for supported coding agents | Planned |
+| F9 | `veil scan` finds sensitive data in files and reports file, line and type only | Done |
+| F10 | `veil scan --git` checks only the files changed in a Git repository | Done |
+
+### Non-functional
+
+| ID | Requirement |
+|---|---|
+| N1 | Privacy: no network calls, no data written to disk, reports contain locations and counts only |
+| N2 | Portability: one static binary for Linux (x86_64, aarch64), macOS and Windows |
+| N3 | Safety of errors: a broken config, unknown option or unknown command gives a clear message and a non-zero exit code |
+| N4 | Predictable matching: patterns use Rust's regex engine, which runs in linear time |
+| N5 | Honesty: documented limits (pattern matching can miss things; not legal advice) |
+
+## 3. Design
+
+### Data flow
+
+    command output -> Veil (rules applied in order) -> cleaned output -> AI agent
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `veil run [--report] [--config file] -- <command> [args]` | Runs the command and prints cleaned output |
+| `<text> \| veil [--report] [--config file]` | Cleans piped text |
+| `veil scan [PATH] [--git] [--format text\|json\|md] [--config file]` | Looks for sensitive data in files and reports where it is |
+| `veil --help`, `veil --version` | Usage and version |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| same as the wrapped command | Normal `run` |
+| 0 / 1 | `scan`: nothing found / something found |
+| 2 | Usage error or invalid config |
+| 127 | The wrapped command could not be started |
+
+### Scan files
+
+- Walks the given folders (default: the current folder) in sorted order.
+- Skips `.git`, `target` and `node_modules`, symbolic links, files larger than 1 MB and files that are not valid text.
+- `--git` uses `git diff --name-only HEAD` plus untracked files, so only changed files are checked.
+- Rules are applied to each line in the same order as in `run`, and a match is masked before the next rule runs, so the same data is never counted twice.
+- Output formats: text, JSON and Markdown. None of them contains the matched data.
+
+### Code structure (src/main.rs)
+
+- `Config` and `CustomRule`: settings read from `veil.toml`
+- `Rule`: a name and a compiled regex
+- `build_rules`: built-in rules, then custom rules, then the names list
+- `redact`: applies every rule to a text and counts matches
+- `scan_text`, `collect_files`, `git_changed_files`, `scan_files`: the scan command
+- `format_text`, `format_markdown` and JSON through `serde_json`: report output
+- `print_report`: prints counts per type to standard error
+- `main`: reads options, then runs in scan mode, command mode or pipe mode
+
+### Design decisions
+
+- **Typed placeholders** such as `[REDACTED:email]` let the agent follow the structure without seeing the data.
+- **Rules are applied in order**, built-ins first, so custom rules and names cannot be confused with the placeholders already inserted.
+- **Report goes to standard error** in `run` and pipe mode, so cleaned output stays clean for the agent and for pipes.
+- **Config is optional**: without `veil.toml` Veil behaves the same as the built-in version.
+- **Command output is read in full before cleaning** (simple and safe, but not streaming). Streaming is a possible future improvement.
+- **Scan never prints matched text**, only file, line, type and count.
+
+## 4. Limits
+
+Veil reduces risk but does
+cat >> DESIGN.md << 'EOF'
+
+## 6. Update: scan command and tests
+
+- `veil scan [PATH] [--git] [--format text|json|md]` looks for sensitive data in files and reports file, line number and type only, never the data itself.
+- `--git` checks only files changed in the current Git repository (changed files and new files).
+- Exit code 1 when something is found and 0 when clean, so it can be used before a commit or in a script.
+- Files that are not text, larger than 1 MB, or symbolic links are skipped. The folders `.git`, `target` and `node_modules` are skipped.
+- 15 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
+- Privacy check: Veil makes no network calls and writes no files; scan reports contain locations and counts only.

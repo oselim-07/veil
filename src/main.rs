@@ -1,7 +1,37 @@
 use regex::Regex;
-use serde::Deserialize;
-use std::io::{self, BufRead};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
+
+const USAGE: &str = "\
+Veil: hide personal and health data before an AI agent sees it
+
+USAGE:
+    veil run [--report] [--config FILE] -- <command> [args...]
+    veil scan [PATH...] [--git] [--format text|json|md] [--config FILE]
+    <text> | veil [--report] [--config FILE]
+    veil --help | --version
+
+COMMANDS:
+    run     Run a command and print its output with sensitive data hidden
+    scan    Look for sensitive data in files (reports locations and counts only)
+
+OPTIONS:
+    --report         Print how many items of each type were hidden
+    --config FILE    Read custom rules and names from FILE (default: veil.toml)
+    --git            (scan) Only check files changed in the current Git repository
+    --format FORMAT  (scan) Output as text, json or md (default: text)
+
+EXIT CODES:
+    run: same as the wrapped command. scan: 0 = nothing found, 1 = found.
+    2 = usage or config error, 127 = command could not be started.
+";
+
+const SKIP_DIRS: [&str; 3] = [".git", "target", "node_modules"];
+const MAX_FILE_BYTES: u64 = 1_000_000;
 
 #[derive(Deserialize, Default)]
 struct Config {
@@ -22,8 +52,30 @@ struct Rule {
     re: Regex,
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+struct Finding {
+    line: usize,
+    rule: String,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct FileReport {
+    path: String,
+    findings: Vec<Finding>,
+}
+
+#[derive(Serialize)]
+struct ScanReport {
+    files_scanned: usize,
+    files_skipped: usize,
+    files_with_findings: usize,
+    totals: BTreeMap<String, usize>,
+    files: Vec<FileReport>,
+}
+
 fn load_config(path: &str) -> Config {
-    match std::fs::read_to_string(path) {
+    match fs::read_to_string(path) {
         Ok(text) => match toml::from_str(&text) {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -54,7 +106,10 @@ fn build_rules(cfg: &Config) -> Vec<Rule> {
 
     for r in &cfg.rules {
         match Regex::new(&r.pattern) {
-            Ok(re) => list.push(Rule { name: r.name.clone(), re }),
+            Ok(re) => list.push(Rule {
+                name: r.name.clone(),
+                re,
+            }),
             Err(e) => {
                 eprintln!("veil: bad pattern for rule '{}': {}", r.name, e);
                 exit(2);
@@ -92,6 +147,249 @@ fn print_report(rules: &[Rule], counts: &[usize]) {
     }
 }
 
+// ---------- scan ----------
+
+fn scan_text(text: &str, rules: &[Rule]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        // Same order as `redact`: a match is masked before the next rule runs,
+        // so one piece of data is never counted twice.
+        let mut current = line.to_string();
+        for rule in rules {
+            let n = rule.re.find_iter(&current).count();
+            if n > 0 {
+                out.push(Finding {
+                    line: i + 1,
+                    rule: rule.name.clone(),
+                    count: n,
+                });
+                let tag = format!("[REDACTED:{}]", rule.name);
+                current = rule.re.replace_all(&current, tag.as_str()).into_owned();
+            }
+        }
+    }
+    out
+}
+
+fn collect_files(path: &Path, out: &mut Vec<PathBuf>) {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_file() {
+        out.push(path.to_path_buf());
+        return;
+    }
+    if meta.is_dir() {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if SKIP_DIRS.contains(&name) {
+            return;
+        }
+        let mut entries: Vec<PathBuf> = match fs::read_dir(path) {
+            Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.path()).collect(),
+            Err(_) => return,
+        };
+        entries.sort();
+        for e in entries {
+            collect_files(&e, out);
+        }
+    }
+}
+
+fn git_changed_files() -> Result<Vec<PathBuf>, String> {
+    let diff = Command::new("git")
+        .args(["diff", "--name-only", "--relative", "HEAD"])
+        .output()
+        .map_err(|e| format!("could not run git: {}", e))?;
+    if !diff.status.success() {
+        return Err(
+            "git diff failed (is this a Git repository with at least one commit?)".to_string(),
+        );
+    }
+    let untracked = Command::new("git")
+        .args(["ls-files", "--others", "--exclude-standard"])
+        .output()
+        .map_err(|e| format!("could not run git: {}", e))?;
+
+    let mut files = Vec::new();
+    for out in [diff, untracked] {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                files.push(PathBuf::from(line));
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+fn scan_files(files: &[PathBuf], rules: &[Rule]) -> ScanReport {
+    let mut report = ScanReport {
+        files_scanned: 0,
+        files_skipped: 0,
+        files_with_findings: 0,
+        totals: BTreeMap::new(),
+        files: Vec::new(),
+    };
+    for f in files {
+        let unusable = fs::metadata(f)
+            .map(|m| m.len() > MAX_FILE_BYTES)
+            .unwrap_or(true);
+        if unusable {
+            report.files_skipped += 1;
+            continue;
+        }
+        let text = match fs::read_to_string(f) {
+            Ok(t) => t,
+            Err(_) => {
+                report.files_skipped += 1;
+                continue;
+            }
+        };
+        report.files_scanned += 1;
+        let findings = scan_text(&text, rules);
+        if findings.is_empty() {
+            continue;
+        }
+        for fd in &findings {
+            *report.totals.entry(fd.rule.clone()).or_insert(0) += fd.count;
+        }
+        report.files_with_findings += 1;
+        report.files.push(FileReport {
+            path: f.display().to_string(),
+            findings,
+        });
+    }
+    report
+}
+
+fn format_text(r: &ScanReport) -> String {
+    let mut s = format!(
+        "veil scan: {} of {} files contain sensitive data ({} skipped)\n",
+        r.files_with_findings, r.files_scanned, r.files_skipped
+    );
+    for f in &r.files {
+        s.push_str(&format!("\n{}\n", f.path));
+        for fd in &f.findings {
+            s.push_str(&format!("  line {}: {} x{}\n", fd.line, fd.rule, fd.count));
+        }
+    }
+    if !r.totals.is_empty() {
+        s.push_str("\nTotals:\n");
+        for (k, v) in &r.totals {
+            s.push_str(&format!("  {}: {}\n", k, v));
+        }
+    }
+    s
+}
+
+fn format_markdown(r: &ScanReport) -> String {
+    let mut s = String::from("# Veil scan report\n\n");
+    s.push_str(&format!(
+        "- Files scanned: {}\n- Files skipped: {}\n- Files with findings: {}\n\n",
+        r.files_scanned, r.files_skipped, r.files_with_findings
+    ));
+    if r.totals.is_empty() {
+        s.push_str("No sensitive data found.\n");
+        return s;
+    }
+    s.push_str("## Totals\n\n| Type | Count |\n|---|---|\n");
+    for (k, v) in &r.totals {
+        s.push_str(&format!("| {} | {} |\n", k, v));
+    }
+    s.push_str("\n## Files\n\n");
+    for f in &r.files {
+        s.push_str(&format!("### {}\n\n", f.path));
+        for fd in &f.findings {
+            s.push_str(&format!("- line {}: {} ({})\n", fd.line, fd.rule, fd.count));
+        }
+        s.push('\n');
+    }
+    s.push_str("_Veil reports locations and counts only, never the data itself. Pattern matching can miss things._\n");
+    s
+}
+
+fn run_scan(args: &[String], rules: &[Rule]) -> i32 {
+    let mut format = "text".to_string();
+    let mut use_git = false;
+    let mut paths: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" => {
+                if i + 1 < args.len() {
+                    format = args[i + 1].clone();
+                    i += 1;
+                } else {
+                    eprintln!("veil: --format needs a value (text, json or md)");
+                    return 2;
+                }
+            }
+            "--config" => {
+                i += 1; // the value is read in main
+            }
+            "--git" => use_git = true,
+            s if s.starts_with("--") => {
+                eprintln!("veil: unknown option {}", s);
+                return 2;
+            }
+            s => paths.push(s.to_string()),
+        }
+        i += 1;
+    }
+
+    if !["text", "json", "md", "markdown"].contains(&format.as_str()) {
+        eprintln!("veil: unknown format '{}' (use text, json or md)", format);
+        return 2;
+    }
+
+    let files: Vec<PathBuf> = if use_git {
+        match git_changed_files() {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("veil: {}", e);
+                return 2;
+            }
+        }
+    } else {
+        let roots = if paths.is_empty() {
+            vec![".".to_string()]
+        } else {
+            paths
+        };
+        let mut v = Vec::new();
+        for p in &roots {
+            let path = Path::new(p);
+            if !path.exists() {
+                eprintln!("veil: path not found: {}", p);
+                return 2;
+            }
+            collect_files(path, &mut v);
+        }
+        v
+    };
+
+    let report = scan_files(&files, rules);
+    let out = match format.as_str() {
+        "json" => serde_json::to_string_pretty(&report).unwrap(),
+        "md" | "markdown" => format_markdown(&report),
+        _ => format_text(&report),
+    };
+    let _ = writeln!(io::stdout(), "{}", out);
+    if report.files_with_findings > 0 {
+        1
+    } else {
+        0
+    }
+}
+
+// ---------- main ----------
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sep = args.iter().position(|a| a == "--");
@@ -99,6 +397,20 @@ fn main() {
         Some(p) => &args[..p],
         None => &args[..],
     };
+
+    if flags.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{}", USAGE);
+        return;
+    }
+    if flags.iter().any(|a| a == "--version" || a == "-V") {
+        println!("veil {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.is_empty() && io::stdin().is_terminal() {
+        print!("{}", USAGE);
+        return;
+    }
+
     let report = flags.iter().any(|a| a == "--report");
     let cfg_path = flags
         .iter()
@@ -111,7 +423,12 @@ fn main() {
     let rules = build_rules(&cfg);
     let mut counts = vec![0usize; rules.len()];
 
-    // Mode 1: veil run [--report] [--config file] -- <command> [args...]
+    // Mode 1: veil scan [PATH...] [--git] [--format text|json|md]
+    if args.first().map(|s| s.as_str()) == Some("scan") {
+        exit(run_scan(&args[1..], &rules));
+    }
+
+    // Mode 2: veil run [--report] [--config file] -- <command> [args...]
     if args.first().map(|s| s.as_str()) == Some("run") {
         let cmd_args = match sep {
             Some(p) if p + 1 < args.len() => &args[p + 1..],
@@ -138,7 +455,7 @@ fn main() {
         }
     }
 
-    // Mode 2: pipe text in, get clean text out
+    // Mode 3: pipe text in, get clean text out
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = line.unwrap();
@@ -146,5 +463,177 @@ fn main() {
     }
     if report {
         print_report(&rules, &counts);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn default_rules() -> Vec<Rule> {
+        build_rules(&Config::default())
+    }
+
+    fn clean(text: &str, rules: &[Rule]) -> String {
+        let mut counts = vec![0usize; rules.len()];
+        redact(text, rules, &mut counts)
+    }
+
+    #[test]
+    fn hides_email() {
+        assert_eq!(
+            clean("mail max@clinic.de", &default_rules()),
+            "mail [REDACTED:email]"
+        );
+    }
+
+    #[test]
+    fn hides_iban() {
+        assert_eq!(
+            clean("IBAN DE89 3704 0044 0532 0130 00 end", &default_rules()),
+            "IBAN [REDACTED:iban] end"
+        );
+    }
+
+    #[test]
+    fn hides_insurance_id() {
+        assert_eq!(
+            clean("insurance A123456789", &default_rules()),
+            "insurance [REDACTED:insurance_id]"
+        );
+    }
+
+    #[test]
+    fn hides_dates_in_both_formats() {
+        assert_eq!(
+            clean("born 12.03.1985 or 1985-03-12", &default_rules()),
+            "born [REDACTED:date] or [REDACTED:date]"
+        );
+    }
+
+    #[test]
+    fn hides_phone_number() {
+        assert_eq!(
+            clean("call +49 170 1234567", &default_rules()),
+            "call [REDACTED:phone]"
+        );
+    }
+
+    #[test]
+    fn hides_secrets() {
+        assert_eq!(
+            clean("db password: hunter2", &default_rules()),
+            "db [REDACTED:secret]"
+        );
+    }
+
+    #[test]
+    fn leaves_harmless_text_alone() {
+        let text = "build finished in 3.2s, 14 tests passed";
+        assert_eq!(clean(text, &default_rules()), text);
+    }
+
+    #[test]
+    fn names_from_config_are_hidden_as_whole_words_only() {
+        let cfg = Config {
+            names: vec!["Max".to_string()],
+            rules: vec![],
+        };
+        let rules = build_rules(&cfg);
+        assert_eq!(
+            clean("Patient Max and maximum", &rules),
+            "Patient [REDACTED:name] and maximum"
+        );
+    }
+
+    #[test]
+    fn custom_rules_from_config_work() {
+        let cfg = Config {
+            names: vec![],
+            rules: vec![CustomRule {
+                name: "patient_id".to_string(),
+                pattern: r"PAT-\d{6}".to_string(),
+            }],
+        };
+        let rules = build_rules(&cfg);
+        assert_eq!(
+            clean("record PAT-123456", &rules),
+            "record [REDACTED:patient_id]"
+        );
+    }
+
+    #[test]
+    fn counts_each_match() {
+        let rules = default_rules();
+        let mut counts = vec![0usize; rules.len()];
+        redact("a@b.de and c@d.de", &rules, &mut counts);
+        let idx = rules.iter().position(|r| r.name == "email").unwrap();
+        assert_eq!(counts[idx], 2);
+    }
+
+    #[test]
+    fn scan_text_reports_line_numbers_and_types() {
+        let findings = scan_text("fine\nmail max@clinic.de\n", &default_rules());
+        assert_eq!(
+            findings,
+            vec![Finding {
+                line: 2,
+                rule: "email".to_string(),
+                count: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn scan_counts_the_same_things_run_would_hide() {
+        let findings = scan_text("IBAN DE89 3704 0044 0532 0130 00", &default_rules());
+        let rules: Vec<&str> = findings.iter().map(|f| f.rule.as_str()).collect();
+        assert_eq!(rules, vec!["iban"]);
+    }
+
+    #[test]
+    fn scan_never_puts_the_data_into_any_report_format() {
+        let rules = default_rules();
+        let dir = std::env::temp_dir().join(format!("veil-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("patient.txt");
+        fs::write(&file, "mail max@clinic.de, born 12.03.1985\n").unwrap();
+
+        let report = scan_files(&[file], &rules);
+        assert_eq!(report.files_with_findings, 1);
+
+        let json = serde_json::to_string(&report).unwrap();
+        let text = format_text(&report);
+        let md = format_markdown(&report);
+        for output in [json, text, md] {
+            assert!(!output.contains("clinic.de"));
+            assert!(!output.contains("1985"));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scan_skips_files_that_are_not_text() {
+        let rules = default_rules();
+        let dir = std::env::temp_dir().join(format!("veil-bin-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.bin");
+        fs::write(&file, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+
+        let report = scan_files(&[file], &rules);
+        assert_eq!(report.files_skipped, 1);
+        assert_eq!(report.files_scanned, 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn large_inputs_are_handled_quickly() {
+        let rules = default_rules();
+        let line = "user max@clinic.de born 12.03.1985 ok\n";
+        let big = line.repeat(20_000);
+        let start = std::time::Instant::now();
+        let out = clean(&big, &rules);
+        assert!(!out.contains("clinic.de"));
+        assert!(start.elapsed().as_secs() < 5);
     }
 }
