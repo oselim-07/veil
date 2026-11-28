@@ -31,3 +31,7 @@ The report lists file, line number and type. It never shows the data itself. Vei
 ## Tests
 
     cargo test
+
+## Build
+
+Release binaries are built by a GitHub Actions workflow based on the course template (https://github.com/24W-GBAC/commr/blob/main/.github/workflows/main.yml), adapted for Veil. It builds static Linux binaries (x86_64 and aarch64) and adds macOS and Windows builds.
