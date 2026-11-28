@@ -35,3 +35,16 @@ The report lists file, line number and type. It never shows the data itself. Vei
 ## Build
 
 Release binaries are built by a GitHub Actions workflow based on the course template (https://github.com/24W-GBAC/commr/blob/main/.github/workflows/main.yml), adapted for Veil. It builds static Linux binaries (x86_64 and aarch64) and adds macOS and Windows builds.
+
+## Strict mode
+
+    veil run --strict -- cat notes.txt
+    veil scan examples --strict
+
+Strict mode also hides IP addresses, UUIDs, long numbers, long token-like strings and pairs of capitalised words. It gives more false alarms.
+
+## Agent hook (Claude Code, experimental)
+
+    veil hook --print-config
+
+prints the settings to add to `.claude/settings.local.json`. After that, Claude Code runs its Bash commands through Veil, so the agent only sees cleaned output. Claude Code still asks you to approve each command unless you use `veil hook --allow`. Limits: commands run in a sub-shell, so `cd` and `export` do not carry over, and output appears when the command finishes.

@@ -18,8 +18,8 @@ Target users: developers and data teams in European health-tech and clinics who 
 | F4 | `--report` prints how many items of each type were hidden (counts only, never the data) | Done |
 | F5 | `veil.toml` config: custom regex rules and a list of names; `--config <file>` to choose the file | Done |
 | F6 | JSON and Markdown reports (through the scan command) | Done |
-| F7 | Strict mode that hides more aggressively | Planned |
-| F8 | Hook for supported coding agents | Planned |
+| F7 | Strict mode (`--strict`) that hides more aggressively | Done |
+| F8 | Hook for Claude Code (`veil hook`) | Done (experimental) |
 | F9 | `veil scan` finds sensitive data in files and reports file, line and type only | Done |
 | F10 | `veil scan --git` checks only the files changed in a Git repository | Done |
 
@@ -96,5 +96,13 @@ cat >> DESIGN.md << 'EOF'
 - `--git` checks only files changed in the current Git repository (changed files and new files).
 - Exit code 1 when something is found and 0 when clean, so it can be used before a commit or in a script.
 - Files that are not text, larger than 1 MB, or symbolic links are skipped. The folders `.git`, `target` and `node_modules` are skipped.
-- 15 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
+- 22 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
 - Privacy check: Veil makes no network calls and writes no files; scan reports contain locations and counts only.
+
+## 7. Update: strict mode and Claude Code hook
+
+- `--strict` adds rules for IP addresses, UUIDs, numbers of six or more digits, long token-like strings and pairs of capitalised words. It hides more and gives more false alarms, so it is optional.
+- `veil hook` is a Claude Code PreToolUse hook. It receives the hook JSON, and for Bash commands it returns an updated command that runs through `veil run`, so the agent only sees cleaned output. The default decision is "ask" so Claude Code still shows the command to the user; `--allow` approves automatically.
+- If the hook input cannot be read, the hook blocks the command instead of letting data through.
+- Known limits: the wrapped command runs in a sub-shell (`cd` and `export` do not carry over), output appears when the command finishes, and the hook has been tested with the hook JSON but not inside a live Claude Code session.
+- 7 further tests cover strict mode and the hook (rewriting, quote escaping, flags, other tools, bad input).

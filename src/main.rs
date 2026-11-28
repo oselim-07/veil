@@ -2,7 +2,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
@@ -12,18 +12,24 @@ Veil: hide personal and health data before an AI agent sees it
 USAGE:
     veil run [--report] [--config FILE] -- <command> [args...]
     veil scan [PATH...] [--git] [--format text|json|md] [--config FILE]
+    veil hook [--allow] [--strict] [--config FILE]
     <text> | veil [--report] [--config FILE]
     veil --help | --version
 
 COMMANDS:
     run     Run a command and print its output with sensitive data hidden
     scan    Look for sensitive data in files (reports locations and counts only)
+    hook    Claude Code hook: runs the agent's Bash commands through Veil
+            (veil hook --print-config shows the settings to add)
 
 OPTIONS:
     --report         Print how many items of each type were hidden
     --config FILE    Read custom rules and names from FILE (default: veil.toml)
     --git            (scan) Only check files changed in the current Git repository
     --format FORMAT  (scan) Output as text, json or md (default: text)
+    --strict         Hide more: IP addresses, UUIDs, long numbers, long token-like
+                     strings and pairs of capitalised words (more false alarms)
+    --allow          (hook) Approve rewritten commands automatically (default: ask)
 
 EXIT CODES:
     run: same as the wrapped command. scan: 0 = nothing found, 1 = found.
@@ -87,7 +93,7 @@ fn load_config(path: &str) -> Config {
     }
 }
 
-fn build_rules(cfg: &Config) -> Vec<Rule> {
+fn build_rules(cfg: &Config, strict: bool) -> Vec<Rule> {
     let defs = [
         ("secret", r"(?i)(api[_-]?key|token|secret|password)\s*[=:]\s*\S+"),
         ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
@@ -125,6 +131,25 @@ fn build_rules(cfg: &Config) -> Vec<Rule> {
             re: Regex::new(&pattern).unwrap(),
         });
     }
+
+    if strict {
+        let strict_defs = [
+            ("ip_address", r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
+            (
+                "uuid",
+                r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
+            ),
+            ("long_number", r"\b\d{6,}\b"),
+            ("token_like", r"\b[A-Za-z0-9_\-]{24,}\b"),
+            ("possible_name", r"\b\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+\b"),
+        ];
+        for (name, pat) in strict_defs {
+            list.push(Rule {
+                name: name.to_string(),
+                re: Regex::new(pat).unwrap(),
+            });
+        }
+    }
     list
 }
 
@@ -143,6 +168,109 @@ fn print_report(rules: &[Rule], counts: &[usize]) {
     for (i, rule) in rules.iter().enumerate() {
         if counts[i] > 0 {
             eprintln!("{}: {}", rule.name, counts[i]);
+        }
+    }
+}
+
+// ---------- agent hook ----------
+
+const HOOK_CONFIG: &str = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "veil hook" }
+        ]
+      }
+    ]
+  }
+}"#;
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Takes the JSON a Claude Code PreToolUse hook receives and returns the JSON
+/// that rewrites a Bash command so it runs through `veil run`.
+/// Returns Ok(None) when the command should be left alone.
+fn hook_output(
+    input: &str,
+    exe: &str,
+    strict: bool,
+    cfg_arg: Option<&str>,
+    auto_allow: bool,
+) -> Result<Option<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(input).map_err(|e| format!("invalid JSON: {}", e))?;
+    if v.get("tool_name").and_then(|t| t.as_str()) != Some("Bash") {
+        return Ok(None);
+    }
+    let tool_input = v
+        .get("tool_input")
+        .and_then(|t| t.as_object())
+        .ok_or("missing tool_input")?;
+    let command = tool_input
+        .get("command")
+        .and_then(|c| c.as_str())
+        .ok_or("missing command")?;
+    if command.trim().is_empty() {
+        return Ok(None);
+    }
+    let exe_q = shell_quote(exe);
+    if command.trim_start().starts_with(&exe_q) {
+        return Ok(None); // already wrapped
+    }
+
+    let mut wrapped = format!("{} run", exe_q);
+    if strict {
+        wrapped.push_str(" --strict");
+    }
+    if let Some(c) = cfg_arg {
+        wrapped.push_str(&format!(" --config {}", shell_quote(c)));
+    }
+    wrapped.push_str(&format!(" -- bash -c {}", shell_quote(command)));
+
+    let mut new_input = tool_input.clone();
+    new_input.insert("command".to_string(), serde_json::Value::String(wrapped));
+    let decision = if auto_allow { "allow" } else { "ask" };
+    let out = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": decision,
+            "permissionDecisionReason": "Veil hides personal data in the command output",
+            "updatedInput": new_input
+        }
+    });
+    Ok(Some(out.to_string()))
+}
+
+fn run_hook(args: &[String], strict: bool, cfg_arg: Option<&str>) -> i32 {
+    if args.iter().any(|a| a == "--print-config") {
+        println!("{}", HOOK_CONFIG);
+        eprintln!("Add this to .claude/settings.local.json in your project (merge it with any existing hooks).");
+        return 0;
+    }
+    let auto_allow = args.iter().any(|a| a == "--allow");
+
+    let mut input = String::new();
+    if io::stdin().read_to_string(&mut input).is_err() {
+        eprintln!("veil hook: could not read the hook input. Blocking the command so nothing is exposed.");
+        return 2;
+    }
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "veil".to_string());
+
+    match hook_output(&input, &exe, strict, cfg_arg, auto_allow) {
+        Ok(Some(json)) => {
+            println!("{}", json);
+            0
+        }
+        Ok(None) => 0,
+        Err(e) => {
+            eprintln!("veil hook: {}. Blocking the command so nothing is exposed.", e);
+            2
         }
     }
 }
@@ -334,6 +462,7 @@ fn run_scan(args: &[String], rules: &[Rule]) -> i32 {
                 i += 1; // the value is read in main
             }
             "--git" => use_git = true,
+            "--strict" => {}
             s if s.starts_with("--") => {
                 eprintln!("veil: unknown option {}", s);
                 return 2;
@@ -412,15 +541,20 @@ fn main() {
     }
 
     let report = flags.iter().any(|a| a == "--report");
-    let cfg_path = flags
+    let strict = flags.iter().any(|a| a == "--strict");
+    let cfg_arg = flags
         .iter()
         .position(|a| a == "--config")
         .and_then(|i| flags.get(i + 1))
-        .map(|s| s.as_str())
-        .unwrap_or("veil.toml");
+        .map(|s| s.as_str());
 
-    let cfg = load_config(cfg_path);
-    let rules = build_rules(&cfg);
+    // Hook mode does not read the config itself; the wrapped `veil run` does.
+    if args.first().map(|s| s.as_str()) == Some("hook") {
+        exit(run_hook(&args[1..], strict, cfg_arg));
+    }
+
+    let cfg = load_config(cfg_arg.unwrap_or("veil.toml"));
+    let rules = build_rules(&cfg, strict);
     let mut counts = vec![0usize; rules.len()];
 
     // Mode 1: veil scan [PATH...] [--git] [--format text|json|md]
@@ -471,7 +605,7 @@ mod tests {
     use super::*;
 
     fn default_rules() -> Vec<Rule> {
-        build_rules(&Config::default())
+        build_rules(&Config::default(), false)
     }
 
     fn clean(text: &str, rules: &[Rule]) -> String {
@@ -539,7 +673,7 @@ mod tests {
             names: vec!["Max".to_string()],
             rules: vec![],
         };
-        let rules = build_rules(&cfg);
+        let rules = build_rules(&cfg, false);
         assert_eq!(
             clean("Patient Max and maximum", &rules),
             "Patient [REDACTED:name] and maximum"
@@ -555,7 +689,7 @@ mod tests {
                 pattern: r"PAT-\d{6}".to_string(),
             }],
         };
-        let rules = build_rules(&cfg);
+        let rules = build_rules(&cfg, false);
         assert_eq!(
             clean("record PAT-123456", &rules),
             "record [REDACTED:patient_id]"
@@ -635,5 +769,111 @@ mod tests {
         let out = clean(&big, &rules);
         assert!(!out.contains("clinic.de"));
         assert!(start.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn strict_mode_hides_more_and_normal_mode_does_not() {
+        let strict = build_rules(&Config::default(), true);
+        let normal = default_rules();
+        let text = "server 192.168.1.20 id 550e8400-e29b-41d4-a716-446655440000 acct 12345678";
+        assert_eq!(
+            clean(text, &strict),
+            "server [REDACTED:ip_address] id [REDACTED:uuid] acct [REDACTED:long_number]"
+        );
+        assert_eq!(clean(text, &normal), text);
+    }
+
+    #[test]
+    fn strict_mode_hides_token_like_strings_and_possible_names() {
+        let strict = build_rules(&Config::default(), true);
+        assert_eq!(
+            clean("key a1b2c3d4e5f6g7h8i9j0k1l2m3n4 end", &strict),
+            "key [REDACTED:token_like] end"
+        );
+        assert_eq!(
+            clean("contact Anna Müller today", &strict),
+            "contact [REDACTED:possible_name] today"
+        );
+    }
+
+    fn hook_input(tool: &str, command: &str) -> String {
+        serde_json::json!({
+            "tool_name": tool,
+            "tool_input": { "command": command, "description": "demo" }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn hook_rewrites_bash_commands_to_run_through_veil() {
+        let out = hook_output(
+            &hook_input("Bash", "cat patient.txt"),
+            "/usr/bin/veil",
+            false,
+            None,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let h = &v["hookSpecificOutput"];
+        assert_eq!(h["hookEventName"], "PreToolUse");
+        assert_eq!(h["permissionDecision"], "ask");
+        assert_eq!(
+            h["updatedInput"]["command"],
+            "'/usr/bin/veil' run -- bash -c 'cat patient.txt'"
+        );
+        assert_eq!(h["updatedInput"]["description"], "demo");
+    }
+
+    #[test]
+    fn hook_passes_strict_and_config_and_allow() {
+        let out = hook_output(
+            &hook_input("Bash", "ls"),
+            "/usr/bin/veil",
+            true,
+            Some("my rules.toml"),
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "allow");
+        assert_eq!(
+            v["hookSpecificOutput"]["updatedInput"]["command"],
+            "'/usr/bin/veil' run --strict --config 'my rules.toml' -- bash -c 'ls'"
+        );
+    }
+
+    #[test]
+    fn hook_escapes_single_quotes() {
+        assert_eq!(shell_quote("echo 'hi'"), "'echo '\\''hi'\\'''");
+    }
+
+    #[test]
+    fn hook_ignores_other_tools_and_does_not_wrap_twice() {
+        assert_eq!(
+            hook_output(&hook_input("Read", "x"), "/usr/bin/veil", false, None, false).unwrap(),
+            None
+        );
+        assert_eq!(
+            hook_output(
+                &hook_input("Bash", "'/usr/bin/veil' run -- bash -c 'ls'"),
+                "/usr/bin/veil",
+                false,
+                None,
+                false
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn hook_reports_bad_input_as_an_error() {
+        assert!(hook_output("not json", "/usr/bin/veil", false, None, false).is_err());
+        assert!(
+            hook_output(r#"{"tool_name":"Bash"}"#, "/usr/bin/veil", false, None, false).is_err()
+        );
     }
 }

@@ -56,6 +56,7 @@
     <div class="card"><h3>Audit report</h3><p><code>--report</code> shows how many items of each type were hidden. Counts only, never the data.</p></div>
     <div class="card"><h3>Your own rules</h3><p>A <code>veil.toml</code> file adds names and custom ID formats, such as your clinic's patient numbers.</p></div>
     <div class="card"><h3>Scan files and Git changes</h3><p><code>veil scan</code> checks a folder or the files you changed and reports file, line and type as text, JSON or Markdown. It exits with code 1 when it finds something, so it fits into checks before a commit.</p></div>
+    <div class="card"><h3>Strict mode and agent hook</h3><p><code>--strict</code> hides more when you want to be careful. <code>veil hook</code> (experimental) makes Claude Code run its terminal commands through Veil, so the agent only sees cleaned output.</p></div>
   </div>
 </section>
 
@@ -97,7 +98,7 @@ name: 2</code></pre>
   <h2>Pricing</h2>
   <div class="grid">
     <div class="card"><h3>Free</h3><p><strong>€0</strong></p><p>The full command-line tool, open source: run, scan, reports and the config file. For individual developers, students and small projects.</p></div>
-    <div class="card"><h3>Team</h3><p><strong>€15 per developer per month (planned)</strong></p><p>Shared rule packs for health and EU data formats, one policy file for the whole team, exportable audit reports and the agent hook.</p></div>
+    <div class="card"><h3>Team</h3><p><strong>€15 per developer per month (planned)</strong></p><p>Shared rule packs for health and EU data formats, one policy file for the whole team, exportable audit reports and managed hook setup for the whole team.</p></div>
     <div class="card"><h3>Organisation</h3><p><strong>Custom price (planned)</strong></p><p>Rules built for your own record formats, setup help and support for clinics and larger health-tech companies.</p></div>
   </div>
   <p class="note">Why this model: a security tool has to be something people can read and test, so the core stays free and open. Teams pay when several people need to share rules, keep one policy and show what was hidden. Example: a team of 10 developers on the Team plan is €150 per month, or €1,800 per year.</p>
@@ -123,7 +124,7 @@ name: 2</code></pre>
 
 <section id="roadmap">
   <h2>Roadmap</h2>
-  <p>A hook for supported coding agents, a strict mode, and more rule packs for European data formats.</p>
+  <p>More rule packs for European data formats, hooks for more coding agents, and streaming output for long-running commands.</p>
 </section>
 
 <footer>
