@@ -48,3 +48,9 @@ Strict mode also hides IP addresses, UUIDs, long numbers, long token-like string
     veil hook --print-config
 
 prints the settings to add to `.claude/settings.local.json`. After that, Claude Code runs its Bash commands through Veil, so the agent only sees cleaned output. Claude Code still asks you to approve each command unless you use `veil hook --allow`. Limits: commands run in a sub-shell, so `cd` and `export` do not carry over, and output appears when the command finishes.
+
+## Numbered placeholders
+
+    echo "mail anna@clinic.de, mail max@clinic.de, again anna@clinic.de" | veil --numbered
+
+prints `mail [REDACTED:email_1], mail [REDACTED:email_2], again [REDACTED:email_1]`. The same value always gets the same number, so an agent can follow that two lines are about the same person without seeing who it is. Numbers restart on every run and nothing is stored. This is pseudonymisation, not anonymisation.

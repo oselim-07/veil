@@ -1,6 +1,6 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,10 +10,10 @@ const USAGE: &str = "\
 Veil: hide personal and health data before an AI agent sees it
 
 USAGE:
-    veil run [--report] [--config FILE] -- <command> [args...]
+    veil run [--report] [--numbered] [--strict] [--config FILE] -- <command> [args...]
     veil scan [PATH...] [--git] [--format text|json|md] [--config FILE]
-    veil hook [--allow] [--strict] [--config FILE]
-    <text> | veil [--report] [--config FILE]
+    veil hook [--allow] [--strict] [--numbered] [--config FILE]
+    <text> | veil [--report] [--numbered] [--strict] [--config FILE]
     veil --help | --version
 
 COMMANDS:
@@ -29,6 +29,8 @@ OPTIONS:
     --format FORMAT  (scan) Output as text, json or md (default: text)
     --strict         Hide more: IP addresses, UUIDs, long numbers, long token-like
                      strings and pairs of capitalised words (more false alarms)
+    --numbered       Number the placeholders, e.g. [REDACTED:email_1]: the same value gets
+                     the same number within one run (numbers restart on every run)
     --allow          (hook) Approve rewritten commands automatically (default: ask)
 
 EXIT CODES:
@@ -153,12 +155,64 @@ fn build_rules(cfg: &Config, strict: bool) -> Vec<Rule> {
     list
 }
 
+/// Remembers which value got which number, for `--numbered`.
+/// It lives in memory for one run only and is never written anywhere.
+struct Mapper {
+    seen: HashMap<(usize, String), usize>,
+    next: Vec<usize>,
+}
+
+impl Mapper {
+    fn new(rule_count: usize) -> Self {
+        Mapper {
+            seen: HashMap::new(),
+            next: vec![0; rule_count],
+        }
+    }
+
+    fn tag(&mut self, rule_idx: usize, rule_name: &str, matched: &str) -> String {
+        // Ignore case and spaces so "DE89 3704 ..." and "de893704..." count as one value.
+        let normalised: String = matched.to_lowercase().split_whitespace().collect();
+        let key = (rule_idx, normalised);
+        let n = match self.seen.get(&key) {
+            Some(n) => *n,
+            None => {
+                self.next[rule_idx] += 1;
+                let n = self.next[rule_idx];
+                self.seen.insert(key, n);
+                n
+            }
+        };
+        format!("[REDACTED:{}_{}]", rule_name, n)
+    }
+}
+
+#[cfg(test)]
 fn redact(text: &str, rules: &[Rule], counts: &mut [usize]) -> String {
+    redact_with(text, rules, counts, None)
+}
+
+fn redact_with(
+    text: &str,
+    rules: &[Rule],
+    counts: &mut [usize],
+    mut mapper: Option<&mut Mapper>,
+) -> String {
     let mut out = text.to_string();
     for (i, rule) in rules.iter().enumerate() {
         counts[i] += rule.re.find_iter(&out).count();
-        let tag = format!("[REDACTED:{}]", rule.name);
-        out = rule.re.replace_all(&out, tag.as_str()).into_owned();
+        match mapper.as_deref_mut() {
+            None => {
+                let tag = format!("[REDACTED:{}]", rule.name);
+                out = rule.re.replace_all(&out, tag.as_str()).into_owned();
+            }
+            Some(m) => {
+                out = rule
+                    .re
+                    .replace_all(&out, |c: &regex::Captures| m.tag(i, &rule.name, &c[0]))
+                    .into_owned();
+            }
+        }
     }
     out
 }
@@ -194,10 +248,22 @@ fn shell_quote(s: &str) -> String {
 /// Takes the JSON a Claude Code PreToolUse hook receives and returns the JSON
 /// that rewrites a Bash command so it runs through `veil run`.
 /// Returns Ok(None) when the command should be left alone.
+#[cfg(test)]
 fn hook_output(
     input: &str,
     exe: &str,
     strict: bool,
+    cfg_arg: Option<&str>,
+    auto_allow: bool,
+) -> Result<Option<String>, String> {
+    let extra: &[&str] = if strict { &["--strict"] } else { &[] };
+    hook_output_with(input, exe, extra, cfg_arg, auto_allow)
+}
+
+fn hook_output_with(
+    input: &str,
+    exe: &str,
+    extra_flags: &[&str],
     cfg_arg: Option<&str>,
     auto_allow: bool,
 ) -> Result<Option<String>, String> {
@@ -223,8 +289,8 @@ fn hook_output(
     }
 
     let mut wrapped = format!("{} run", exe_q);
-    if strict {
-        wrapped.push_str(" --strict");
+    for flag in extra_flags {
+        wrapped.push_str(&format!(" {}", flag));
     }
     if let Some(c) = cfg_arg {
         wrapped.push_str(&format!(" --config {}", shell_quote(c)));
@@ -245,7 +311,7 @@ fn hook_output(
     Ok(Some(out.to_string()))
 }
 
-fn run_hook(args: &[String], strict: bool, cfg_arg: Option<&str>) -> i32 {
+fn run_hook(args: &[String], extra_flags: &[&str], cfg_arg: Option<&str>) -> i32 {
     if args.iter().any(|a| a == "--print-config") {
         println!("{}", HOOK_CONFIG);
         eprintln!("Add this to .claude/settings.local.json in your project (merge it with any existing hooks).");
@@ -262,7 +328,7 @@ fn run_hook(args: &[String], strict: bool, cfg_arg: Option<&str>) -> i32 {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "veil".to_string());
 
-    match hook_output(&input, &exe, strict, cfg_arg, auto_allow) {
+    match hook_output_with(&input, &exe, extra_flags, cfg_arg, auto_allow) {
         Ok(Some(json)) => {
             println!("{}", json);
             0
@@ -462,7 +528,7 @@ fn run_scan(args: &[String], rules: &[Rule]) -> i32 {
                 i += 1; // the value is read in main
             }
             "--git" => use_git = true,
-            "--strict" => {}
+            "--strict" | "--numbered" => {}
             s if s.starts_with("--") => {
                 eprintln!("veil: unknown option {}", s);
                 return 2;
@@ -542,6 +608,7 @@ fn main() {
 
     let report = flags.iter().any(|a| a == "--report");
     let strict = flags.iter().any(|a| a == "--strict");
+    let numbered = flags.iter().any(|a| a == "--numbered");
     let cfg_arg = flags
         .iter()
         .position(|a| a == "--config")
@@ -550,12 +617,24 @@ fn main() {
 
     // Hook mode does not read the config itself; the wrapped `veil run` does.
     if args.first().map(|s| s.as_str()) == Some("hook") {
-        exit(run_hook(&args[1..], strict, cfg_arg));
+        let mut extra: Vec<&str> = Vec::new();
+        if strict {
+            extra.push("--strict");
+        }
+        if numbered {
+            extra.push("--numbered");
+        }
+        exit(run_hook(&args[1..], &extra, cfg_arg));
     }
 
     let cfg = load_config(cfg_arg.unwrap_or("veil.toml"));
     let rules = build_rules(&cfg, strict);
     let mut counts = vec![0usize; rules.len()];
+    let mut mapper = if numbered {
+        Some(Mapper::new(rules.len()))
+    } else {
+        None
+    };
 
     // Mode 1: veil scan [PATH...] [--git] [--format text|json|md]
     if args.first().map(|s| s.as_str()) == Some("scan") {
@@ -575,8 +654,12 @@ fn main() {
             Ok(o) => {
                 let stdout = String::from_utf8_lossy(&o.stdout);
                 let stderr = String::from_utf8_lossy(&o.stderr);
-                print!("{}", redact(&stdout, &rules, &mut counts));
-                eprint!("{}", redact(&stderr, &rules, &mut counts));
+                let _ = write!(
+                    io::stdout(),
+                    "{}",
+                    redact_with(&stdout, &rules, &mut counts, mapper.as_mut())
+                );
+                eprint!("{}", redact_with(&stderr, &rules, &mut counts, mapper.as_mut()));
                 if report {
                     print_report(&rules, &counts);
                 }
@@ -593,7 +676,10 @@ fn main() {
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = line.unwrap();
-        println!("{}", redact(&line, &rules, &mut counts));
+        let cleaned = redact_with(&line, &rules, &mut counts, mapper.as_mut());
+        if writeln!(io::stdout(), "{}", cleaned).is_err() {
+            break; // the reader closed the pipe, for example `| head`
+        }
     }
     if report {
         print_report(&rules, &counts);
@@ -874,6 +960,104 @@ mod tests {
         assert!(hook_output("not json", "/usr/bin/veil", false, None, false).is_err());
         assert!(
             hook_output(r#"{"tool_name":"Bash"}"#, "/usr/bin/veil", false, None, false).is_err()
+        );
+    }
+
+    #[test]
+    fn numbered_gives_the_same_value_the_same_number() {
+        let rules = default_rules();
+        let mut counts = vec![0usize; rules.len()];
+        let mut mapper = Mapper::new(rules.len());
+        let out = redact_with(
+            "a@b.de wrote to c@d.de, then a@b.de again",
+            &rules,
+            &mut counts,
+            Some(&mut mapper),
+        );
+        assert_eq!(
+            out,
+            "[REDACTED:email_1] wrote to [REDACTED:email_2], then [REDACTED:email_1] again"
+        );
+    }
+
+    #[test]
+    fn numbering_is_counted_separately_for_each_type() {
+        let rules = default_rules();
+        let mut counts = vec![0usize; rules.len()];
+        let mut mapper = Mapper::new(rules.len());
+        let out = redact_with(
+            "max@x.de 12.03.1985 other@x.de 13.03.1985",
+            &rules,
+            &mut counts,
+            Some(&mut mapper),
+        );
+        assert_eq!(
+            out,
+            "[REDACTED:email_1] [REDACTED:date_1] [REDACTED:email_2] [REDACTED:date_2]"
+        );
+    }
+
+    #[test]
+    fn numbering_ignores_spaces_and_case_so_one_iban_is_one_number() {
+        let rules = default_rules();
+        let mut counts = vec![0usize; rules.len()];
+        let mut mapper = Mapper::new(rules.len());
+        let out = redact_with(
+            "DE89 3704 0044 0532 0130 00 and DE89370400440532013000",
+            &rules,
+            &mut counts,
+            Some(&mut mapper),
+        );
+        assert_eq!(out, "[REDACTED:iban_1] and [REDACTED:iban_1]");
+    }
+
+    #[test]
+    fn numbering_is_shared_between_calls_that_use_the_same_mapper() {
+        let rules = default_rules();
+        let mut counts = vec![0usize; rules.len()];
+        let mut mapper = Mapper::new(rules.len());
+        let first = redact_with("a@b.de", &rules, &mut counts, Some(&mut mapper));
+        let second = redact_with("x@y.de and a@b.de", &rules, &mut counts, Some(&mut mapper));
+        assert_eq!(first, "[REDACTED:email_1]");
+        assert_eq!(second, "[REDACTED:email_2] and [REDACTED:email_1]");
+    }
+
+    #[test]
+    fn without_numbering_the_output_is_unchanged() {
+        assert_eq!(
+            clean("a@b.de and c@d.de", &default_rules()),
+            "[REDACTED:email] and [REDACTED:email]"
+        );
+    }
+
+    #[test]
+    fn numbered_names_ignore_case() {
+        let cfg = Config {
+            names: vec!["Max".to_string()],
+            rules: vec![],
+        };
+        let rules = build_rules(&cfg, false);
+        let mut counts = vec![0usize; rules.len()];
+        let mut mapper = Mapper::new(rules.len());
+        let out = redact_with("Max met max", &rules, &mut counts, Some(&mut mapper));
+        assert_eq!(out, "[REDACTED:name_1] met [REDACTED:name_1]");
+    }
+
+    #[test]
+    fn hook_passes_the_numbered_flag() {
+        let out = hook_output_with(
+            &hook_input("Bash", "ls"),
+            "/usr/bin/veil",
+            &["--strict", "--numbered"],
+            None,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            v["hookSpecificOutput"]["updatedInput"]["command"],
+            "'/usr/bin/veil' run --strict --numbered -- bash -c 'ls'"
         );
     }
 }

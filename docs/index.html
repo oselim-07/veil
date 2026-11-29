@@ -57,6 +57,7 @@
     <div class="card"><h3>Your own rules</h3><p>A <code>veil.toml</code> file adds names and custom ID formats, such as your clinic's patient numbers.</p></div>
     <div class="card"><h3>Scan files and Git changes</h3><p><code>veil scan</code> checks a folder or the files you changed and reports file, line and type as text, JSON or Markdown. It exits with code 1 when it finds something, so it fits into checks before a commit.</p></div>
     <div class="card"><h3>Strict mode and agent hook</h3><p><code>--strict</code> hides more when you want to be careful. <code>veil hook</code> (experimental) makes Claude Code run its terminal commands through Veil, so the agent only sees cleaned output.</p></div>
+    <div class="card"><h3>Numbered placeholders</h3><p><code>--numbered</code> gives each value its own number, such as <code>[REDACTED:email_1]</code>, so an AI agent can follow that two lines are about the same person without seeing who it is.</p></div>
   </div>
 </section>
 
@@ -124,7 +125,7 @@ name: 2</code></pre>
 
 <section id="roadmap">
   <h2>Roadmap</h2>
-  <p>More rule packs for European data formats, hooks for more coding agents, and streaming output for long-running commands.</p>
+  <p>Numbers that stay the same across runs, more rule packs for European data formats, hooks for more coding agents, and streaming output for long-running commands.</p>
 </section>
 
 <footer>

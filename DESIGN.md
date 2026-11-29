@@ -96,7 +96,7 @@ cat >> DESIGN.md << 'EOF'
 - `--git` checks only files changed in the current Git repository (changed files and new files).
 - Exit code 1 when something is found and 0 when clean, so it can be used before a commit or in a script.
 - Files that are not text, larger than 1 MB, or symbolic links are skipped. The folders `.git`, `target` and `node_modules` are skipped.
-- 22 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
+- 29 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
 - Privacy check: Veil makes no network calls and writes no files; scan reports contain locations and counts only.
 
 ## 7. Update: strict mode and Claude Code hook
@@ -106,3 +106,11 @@ cat >> DESIGN.md << 'EOF'
 - If the hook input cannot be read, the hook blocks the command instead of letting data through.
 - Known limits: the wrapped command runs in a sub-shell (`cd` and `export` do not carry over), output appears when the command finishes, and the hook has been tested with the hook JSON but not inside a live Claude Code session.
 - 7 further tests cover strict mode and the hook (rewriting, quote escaping, flags, other tools, bad input).
+
+## 8. Update: numbered placeholders
+
+- `--numbered` replaces `[REDACTED:email]` with `[REDACTED:email_1]`, `[REDACTED:email_2]` and so on. The same value always gets the same number, counted separately for each type, so an agent can follow that two lines are about the same person without seeing who it is.
+- Values are compared ignoring case and spaces.
+- The mapping is kept in memory for one run only and is never written to disk. Numbers restart on every run, which also means each command run through the Claude Code hook starts again at 1.
+- This is pseudonymisation, not anonymisation. It reduces exposure but does not make data anonymous.
+- 7 further tests cover numbering (same value, per-type counting, spacing and case, shared mapping, unchanged default output, names, hook flag).
