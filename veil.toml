@@ -3,3 +3,11 @@ names = ["Max", "Anna Müller"]
 [[rules]]
 name = "patient_id"
 pattern = 'PAT-\d{6}'
+
+[[rules]]
+name = "body_measurement"
+pattern = '(?i)\b\d{2,3}(\.\d+)?\s?(cm|kg)\b'
+
+[[rules]]
+name = "health_value"
+pattern = '(?i)\b(height|weight|bmi)\s*[:=]\s*\d+(\.\d+)?'

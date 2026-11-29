@@ -118,6 +118,16 @@ name: 2</code></pre>
   <p class="note">What we measure: GitHub stars and downloads, the number of early users who give feedback, and requests for custom rules.</p>
 </section>
 
+<section id="scope">
+  <h2>What Veil covers, and what it does not</h2>
+  <p>An AI coding agent reads things on its own: the output of commands it runs, logs and project files. Nobody checks each one by hand, and that is the gap Veil closes.</p>
+  <div class="grid">
+    <div class="card"><h3>Covered</h3><p>What an agent reads by itself: command output and the files in a project (with <code>veil scan</code>). Example: the agent runs <code>cat patients.csv</code> to find a bug and sees placeholders instead of patient data. It still finds the bug, because it only needs the structure.</p></div>
+    <div class="card"><h3>Not covered</h3><p>What you type or paste into the chat yourself. That is your own choice, and Veil does not read it. Also anything Veil has no rule for yet: add your own rules in <code>veil.toml</code>.</p></div>
+  </div>
+  <p class="note">Veil is one layer of protection, not a guarantee. Use it together with access controls, and keep real patient data away from tools you do not trust.</p>
+</section>
+
 <section id="limits">
   <h2>Limits (please read)</h2>
   <p>Veil reduces risk but does not guarantee that nothing sensitive gets through. It uses pattern matching and a list of names you provide, so it can miss unusual formats. It hides all dates, not only birth dates. It is not legal advice and does not make a team compliant with GDPR or any other regulation. Test with fake data only.</p>

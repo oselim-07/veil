@@ -54,3 +54,12 @@ prints the settings to add to `.claude/settings.local.json`. After that, Claude 
     echo "mail anna@clinic.de, mail max@clinic.de, again anna@clinic.de" | veil --numbered
 
 prints `mail [REDACTED:email_1], mail [REDACTED:email_2], again [REDACTED:email_1]`. The same value always gets the same number, so an agent can follow that two lines are about the same person without seeing who it is. Numbers restart on every run and nothing is stored. This is pseudonymisation, not anonymisation.
+
+## What Veil covers, and what it does not
+
+An AI coding agent reads things on its own: the output of commands it runs, logs and project files. Nobody checks each one by hand, and that is the gap Veil closes.
+
+- **Covered:** what an agent reads by itself, meaning command output (`veil run`) and the files in a project (`veil scan`). The agent can still do its work, because it only needs the structure of the data.
+- **Not covered:** what you type or paste into the chat yourself. That is your own choice, and Veil does not read it. Also anything Veil has no rule for yet; add your own in `veil.toml`.
+
+Veil is one layer of protection, not a guarantee.
