@@ -52,8 +52,10 @@ Check a folder for sensitive data, or only the files you changed in Git:
 | `veil scan <folder>` | Lists files, line numbers and types of sensitive data. Never shows the data. Exit code 1 if something is found, 0 if clean, so it works in scripts and before commits. Formats: `--format text`, `json` or `md`. |
 | `veil eval <file.jsonl>` | Measures how well Veil works on a test file of fake records. |
 | `veil hook` | Experimental: connects Veil to Claude Code (see below). |
+| `veil packs` | Lists the built-in rule packs. |
+| `veil policy` | Shows how many names, places and rules are in use, and a fingerprint of the policy. |
 
-Options: `--report` (print what was hidden), `--numbered` (numbered placeholders), `--strict` (hide more), `--config FILE` (custom rules, default `veil.toml`).
+Options: `--report` (print what was hidden), `--report-file FILE` (write an audit report), `--numbered` (numbered placeholders), `--strict` (hide more), `--pack NAMES` (add rule packs), `--config FILE` (custom rules, default `veil.toml`).
 
 ## What it detects
 
@@ -67,6 +69,7 @@ Options: `--report` (print what was hidden), `--numbered` (numbered placeholders
 - Values after a label, even without a pattern: `Patient: ...`, `Name: ...`, `Adresse: ...` (the whole line), `Geburtsdatum: ...`, and JSON fields such as `"first_name": "..."`
 - A built-in list of common diagnoses (for example Diabetes, Asthma, Krebs, Depression)
 - Your own names, places and patterns from `veil.toml`
+- Optional rule packs for German health data and EU finance (see Team features)
 
 **Strict mode** (`--strict`) additionally hides IP addresses, UUIDs, long numbers, long token-like strings, pairs of capitalised words that may be names, body measurements such as `190 cm` and `72 kg`, relatives such as `his mother`, and every card-shaped number. It gives more false alarms on purpose.
 
@@ -84,6 +87,34 @@ prints `mail [REDACTED:email_1], mail [REDACTED:email_2], again [REDACTED:email_
     [[rules]]
     name = "patient_id"
     pattern = 'PAT-\d{6}'
+
+## Team features
+
+**Rule packs.** Built-in sets of extra rules that you switch on when you need them:
+
+    veil packs
+    veil run --pack de-health,eu-finance -- cat export.csv
+
+`de-health` hides tax IDs, pension insurance numbers, ICD-10 codes after a label (`Diagnose: E11.9`) and case and patient numbers. `eu-finance` hides BIC/SWIFT codes after a label and EU VAT numbers. You can also list packs in `veil.toml` with `packs = ["de-health"]`.
+
+**One policy for the team.** Keep shared names, places, rules and packs in one file in a shared place, and let each project extend it in its own `veil.toml`:
+
+    extends = ["../shared/team.toml"]
+    places = ["Straubing"]
+
+Paths are relative to the file that lists them. If a shared file is missing, Veil stops with an error instead of running with weaker rules. `veil policy` prints how many names, places and rules are in use, plus a short fingerprint. The same policy gives the same fingerprint on every machine, so a team can check that everyone uses the same rules. The fingerprint does not show the names.
+
+**Audit reports.** Write a report you can keep or hand to someone:
+
+    veil run --report-file audit.json -- cat patient.txt
+
+The file is JSON, or Markdown if its name ends in `.md`. It holds the time, the mode, the settings, the policy fingerprint and how many items of each type were hidden. It never contains the data itself.
+
+**Hook setup.** One command adds the Claude Code hook to `.claude/settings.local.json`:
+
+    veil hook --install --strict
+
+Your other settings and hooks stay as they were, and running it again changes nothing. `veil hook --uninstall` removes only Veil's hook.
 
 ## How well does it work?
 
@@ -112,9 +143,9 @@ Both files are small and written by hand, so the numbers are a guide, not a prom
 
 ## Agent hook (Claude Code, experimental)
 
-    veil hook --print-config
+    veil hook --install
 
-prints the settings to add to `.claude/settings.local.json`. After that, Claude Code runs its Bash commands through Veil, so the agent only sees cleaned output. Claude Code still asks you to approve each command unless you use `veil hook --allow`. Limits: commands run in a sub-shell, so `cd` and `export` do not carry over, and output appears when the command finishes. The hook is tested with unit tests but has not been tried in a live Claude Code session.
+adds the settings to `.claude/settings.local.json` (`veil hook --print-config` only prints them). After that, Claude Code runs its Bash commands through Veil, so the agent only sees cleaned output. Claude Code still asks you to approve each command unless you use `veil hook --allow`. Limits: commands run in a sub-shell, so `cd` and `export` do not carry over, and output appears when the command finishes. The hook is tested with unit tests but has not been tried in a live Claude Code session.
 
 ## Development
 

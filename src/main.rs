@@ -13,7 +13,10 @@ USAGE:
     veil run [--report] [--numbered] [--strict] [--config FILE] -- <command> [args...]
     veil scan [PATH...] [--git] [--format text|json|md] [--config FILE]
     veil hook [--allow] [--strict] [--numbered] [--config FILE]
+    veil hook --install | --uninstall [--allow] [--strict] [--numbered] [--config FILE]
     veil eval CORPUS.jsonl [--strict] [--config FILE]
+    veil packs
+    veil policy [--config FILE]
     <text> | veil [--report] [--numbered] [--strict] [--config FILE]
     veil --help | --version
 
@@ -21,12 +24,19 @@ COMMANDS:
     run     Run a command and print its output with sensitive data hidden
     scan    Look for sensitive data in files (reports locations and counts only)
     hook    Claude Code hook: runs the agent's Bash commands through Veil
-            (veil hook --print-config shows the settings to add)
+            (veil hook --print-config shows the settings; --install adds them to
+            .claude/settings.local.json, --uninstall removes them)
+    packs   List the built-in rule packs (add one with --pack NAME)
+    policy  Show a summary and a fingerprint of the rules in use, so a team can
+            check that everyone uses the same policy (never shows the names)
     eval    Measure Veil on a test file of fake records: how many sensitive items
             it hides and how many harmless items it hides by mistake
 
 OPTIONS:
     --report         Print how many items of each type were hidden
+    --report-file F  Write an audit report to F (JSON, or Markdown if F ends in .md):
+                     counts per type, never the data
+    --pack NAMES     Add built-in rule packs, comma separated (see: veil packs)
     --config FILE    Read custom rules, names and places from FILE (default: veil.toml)
     --git            (scan) Only check files changed in the current Git repository
     --format FORMAT  (scan) Output as text, json or md (default: text)
@@ -44,17 +54,44 @@ EXIT CODES:
 const SKIP_DIRS: [&str; 3] = [".git", "target", "node_modules"];
 const MAX_FILE_BYTES: u64 = 1_000_000;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Debug)]
 struct Config {
     #[serde(default)]
     names: Vec<String>,
     #[serde(default)]
     places: Vec<String>,
     #[serde(default)]
+    packs: Vec<String>,
+    #[serde(default)]
+    extends: Vec<String>,
+    #[serde(default)]
     rules: Vec<CustomRule>,
 }
 
+impl Config {
+    /// Adds everything from `other`, skipping names, places and packs already present.
+    fn merge(&mut self, other: Config) {
+        for n in other.names {
+            if !self.names.contains(&n) {
+                self.names.push(n);
+            }
+        }
+        for n in other.places {
+            if !self.places.contains(&n) {
+                self.places.push(n);
+            }
+        }
+        for n in other.packs {
+            if !self.packs.contains(&n) {
+                self.packs.push(n);
+            }
+        }
+        self.rules.extend(other.rules);
+    }
+}
+
 #[derive(Deserialize)]
+#[derive(Debug)]
 struct CustomRule {
     name: String,
     pattern: String,
@@ -137,22 +174,277 @@ struct ScanReport {
     files: Vec<FileReport>,
 }
 
-fn load_config(path: &str) -> Config {
-    match fs::read_to_string(path) {
-        Ok(text) => match toml::from_str(&text) {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                eprintln!("veil: could not read {}: {}", path, e);
-                exit(2);
-            }
-        },
-        Err(_) => Config::default(),
+/// Reads a config file and, first, every file listed under `extends` (paths are
+/// relative to the file that lists them). A missing shared file is an error, so a
+/// team policy is never silently skipped.
+fn read_config(path: &Path, depth: usize) -> Result<Config, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("could not read {}: {}", path.display(), e))?;
+    let mut cfg: Config = toml::from_str(&text)
+        .map_err(|e| format!("could not read {}: {}", path.display(), e))?;
+    if cfg.extends.is_empty() {
+        return Ok(cfg);
     }
+    if depth >= 5 {
+        return Err(format!(
+            "{}: 'extends' goes more than 5 levels deep (is there a loop?)",
+            path.display()
+        ));
+    }
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let parents = std::mem::take(&mut cfg.extends);
+    let mut merged = Config::default();
+    for rel in parents {
+        merged.merge(read_config(&dir.join(rel), depth + 1)?);
+    }
+    merged.merge(cfg);
+    Ok(merged)
+}
+
+fn load_config(path: &str) -> Config {
+    if !Path::new(path).exists() {
+        return Config::default();
+    }
+    match read_config(Path::new(path), 0) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("veil: {}", e);
+            exit(2);
+        }
+    }
+}
+
+// ---------- rule packs ----------
+
+const PACKS: [(&str, &str); 2] = [
+    (
+        "de-health",
+        "German health data: tax ID, pension insurance number, ICD-10 codes after a label, case and patient numbers",
+    ),
+    ("eu-finance", "BIC/SWIFT codes after a label and EU VAT numbers"),
+];
+
+fn pack_defs(name: &str) -> Option<Vec<(&'static str, &'static str)>> {
+    match name {
+        "de-health" => Some(vec![
+            (
+                "steuer_id",
+                r"(?i)\b(?:steuer-?id(?:nr)?\.?|steuer-?identifikationsnummer|steuernummer)\s*[:=]?\s*\d[\d /]{8,14}\d",
+            ),
+            ("rv_number", r"\b\d{2} ?\d{6} ?[A-Z] ?\d{3}\b"),
+            (
+                "icd_code",
+                r"(?i)\b(?:icd(?:-10)?(?:-code)?|diagnose)\s*[:=]\s*[A-TV-Z]\d{2}(?:\.\d{1,2})?[A-Z]?\b",
+            ),
+            (
+                "case_number",
+                r"(?i)\b(?:fall-?nr\.?|fallnummer|patienten-?nr\.?|patientennummer|aufnahme-?nr\.?|aufnahmenummer|akten-?nr\.?|aktenzeichen)\s*[:=]?\s*[A-Za-z0-9][A-Za-z0-9/_-]{2,}",
+            ),
+        ]),
+        "eu-finance" => Some(vec![
+            (
+                "bic",
+                r"(?i)\b(?:bic|swift)(?:[- ]?code)?\s*[:=]\s*[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b",
+            ),
+            (
+                "vat_id",
+                r"\b(?:ATU\d{8}|DE\d{9}|NL\d{9}B\d{2}|FR[A-Z0-9]{2}\d{9}|IT\d{11}|ES[A-Z0-9]\d{7}[A-Z0-9]|BE0\d{9}|PL\d{10})\b",
+            ),
+        ]),
+        _ => None,
+    }
+}
+
+fn validate_packs(names: &[String]) -> Result<(), String> {
+    for n in names {
+        if pack_defs(n).is_none() {
+            let known: Vec<&str> = PACKS.iter().map(|(k, _)| *k).collect();
+            return Err(format!(
+                "unknown rule pack '{}'. Available packs: {}",
+                n,
+                known.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn print_packs() {
+    println!("Built-in rule packs (add one with --pack NAME, or packs = [\"NAME\"] in veil.toml):");
+    for (name, about) in PACKS {
+        println!("  {:<11} {}", name, about);
+    }
+}
+
+// ---------- shared policy ----------
+
+fn fnv1a(data: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in data.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// A short fingerprint of the policy: the same names, places, packs and rules give
+/// the same value on every machine, whatever their order. It does not show the names.
+fn policy_fingerprint(cfg: &Config) -> String {
+    let mut names = cfg.names.clone();
+    let mut places = cfg.places.clone();
+    let mut packs = cfg.packs.clone();
+    let mut rules: Vec<String> = cfg
+        .rules
+        .iter()
+        .map(|r| format!("{}={}", r.name, r.pattern))
+        .collect();
+    names.sort();
+    places.sort();
+    packs.sort();
+    rules.sort();
+    let canon = format!(
+        "names:{}\nplaces:{}\npacks:{}\nrules:{}",
+        names.join("\u{1f}"),
+        places.join("\u{1f}"),
+        packs.join("\u{1f}"),
+        rules.join("\u{1f}")
+    );
+    format!("{:016x}", fnv1a(&canon))
+}
+
+fn print_policy(path: &str, cfg: &Config) {
+    println!("Veil policy (from {})", path);
+    println!("  names: {}", cfg.names.len());
+    println!("  places: {}", cfg.places.len());
+    let rule_names: Vec<&str> = cfg.rules.iter().map(|r| r.name.as_str()).collect();
+    if rule_names.is_empty() {
+        println!("  custom rules: 0");
+    } else {
+        println!("  custom rules: {} ({})", rule_names.len(), rule_names.join(", "));
+    }
+    if cfg.packs.is_empty() {
+        println!("  packs: none");
+    } else {
+        println!("  packs: {}", cfg.packs.join(", "));
+    }
+    println!("  fingerprint: {}", policy_fingerprint(cfg));
+}
+
+// ---------- audit report ----------
+
+/// Converts seconds since 1970 into an ISO 8601 UTC time such as 2023-11-14T22:13:20Z.
+fn utc_iso(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", year, month, d, h, m, s)
+}
+
+fn audit_counts(rules: &[Rule], counts: &[usize]) -> BTreeMap<String, usize> {
+    let mut by_type = BTreeMap::new();
+    for (i, rule) in rules.iter().enumerate() {
+        if counts[i] > 0 {
+            *by_type.entry(rule.name.clone()).or_insert(0) += counts[i];
+        }
+    }
+    by_type
+}
+
+struct AuditInfo<'a> {
+    mode: &'a str,
+    strict: bool,
+    numbered: bool,
+    when: String,
+}
+
+/// The audit report holds counts and settings only. It never contains the data itself.
+fn audit_json(info: &AuditInfo, cfg: &Config, by_type: &BTreeMap<String, usize>) -> String {
+    let total: usize = by_type.values().sum();
+    let v = serde_json::json!({
+        "tool": "veil",
+        "version": env!("CARGO_PKG_VERSION"),
+        "generated_at": info.when,
+        "mode": info.mode,
+        "strict": info.strict,
+        "numbered": info.numbered,
+        "packs": cfg.packs,
+        "policy_fingerprint": policy_fingerprint(cfg),
+        "hidden_total": total,
+        "hidden_by_type": by_type,
+    });
+    serde_json::to_string_pretty(&v).unwrap() + "\n"
+}
+
+fn audit_markdown(info: &AuditInfo, cfg: &Config, by_type: &BTreeMap<String, usize>) -> String {
+    let total: usize = by_type.values().sum();
+    let packs = if cfg.packs.is_empty() {
+        "none".to_string()
+    } else {
+        cfg.packs.join(", ")
+    };
+    let mut out = String::new();
+    out.push_str("# Veil audit report\n\n");
+    out.push_str(&format!("- Time: {}\n", info.when));
+    out.push_str(&format!("- Veil version: {}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!("- Mode: {}\n", info.mode));
+    out.push_str(&format!("- Strict: {}\n", if info.strict { "yes" } else { "no" }));
+    out.push_str(&format!("- Numbered placeholders: {}\n", if info.numbered { "yes" } else { "no" }));
+    out.push_str(&format!("- Rule packs: {}\n", packs));
+    out.push_str(&format!("- Policy fingerprint: {}\n", policy_fingerprint(cfg)));
+    out.push_str(&format!("- Items hidden in total: {}\n\n", total));
+    if by_type.is_empty() {
+        out.push_str("Nothing was hidden.\n");
+    } else {
+        out.push_str("| Type | Items hidden |\n|---|---|\n");
+        for (name, n) in by_type {
+            out.push_str(&format!("| {} | {} |\n", name, n));
+        }
+    }
+    out.push_str("\nThis report lists counts only. It never contains the data itself.\n");
+    out
+}
+
+fn write_audit(
+    path: &str,
+    mode: &str,
+    strict: bool,
+    numbered: bool,
+    cfg: &Config,
+    rules: &[Rule],
+    counts: &[usize],
+) -> Result<(), String> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let info = AuditInfo {
+        mode,
+        strict,
+        numbered,
+        when: utc_iso(secs),
+    };
+    let by_type = audit_counts(rules, counts);
+    let text = if path.to_lowercase().ends_with(".md") {
+        audit_markdown(&info, cfg, &by_type)
+    } else {
+        audit_json(&info, cfg, &by_type)
+    };
+    fs::write(path, text).map_err(|e| format!("could not write the report to {}: {}", path, e))
 }
 
 fn build_rules(cfg: &Config, strict: bool) -> Vec<Rule> {
     // Labelled values come first, so a label such as "Address:" hides the whole value.
-    let defs: Vec<(&str, &str, Option<Validator>)> = vec![
+    let mut defs: Vec<(&str, &str, Option<Validator>)> = vec![
         (
             "labelled_name",
             r"(?i)\b(?:patient|patientin|vorname|nachname|first name|last name|full name|surname)\s*[:=]\s*[^\n,;]+",
@@ -191,6 +483,21 @@ fn build_rules(cfg: &Config, strict: bool) -> Vec<Rule> {
             None,
         ),
     ];
+    // Rule packs go first, so their more specific rules win over the general ones.
+    let mut pack_rules: Vec<(&str, &str, Option<Validator>)> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for name in &cfg.packs {
+        if seen.contains(&name.as_str()) {
+            continue;
+        }
+        seen.push(name.as_str());
+        if let Some(items) = pack_defs(name) {
+            for (n, pat) in items {
+                pack_rules.push((n, pat, None));
+            }
+        }
+    }
+    defs.splice(0..0, pack_rules);
     let mut list: Vec<Rule> = defs
         .into_iter()
         .map(|(name, pat, validate)| Rule {
@@ -415,7 +722,117 @@ fn hook_output_with(
     Ok(Some(out.to_string()))
 }
 
+fn is_veil_hook_command(cmd: &str) -> bool {
+    cmd.contains("veil") && cmd.contains(" hook")
+}
+
+/// Adds (or removes) Veil's hook in a Claude Code settings file, keeping every other
+/// setting and hook as it was. Running it twice gives the same result.
+fn merge_hook_settings(existing: Option<&str>, command: &str, install: bool) -> Result<String, String> {
+    let mut root: serde_json::Value = match existing {
+        Some(t) if !t.trim().is_empty() => serde_json::from_str(t).map_err(|e| {
+            format!("the settings file is not valid JSON ({}). Nothing was changed", e)
+        })?,
+        _ => serde_json::json!({}),
+    };
+    let obj = root
+        .as_object_mut()
+        .ok_or("the settings file is not a JSON object. Nothing was changed")?;
+    let hooks = obj.entry("hooks").or_insert_with(|| serde_json::json!({}));
+    let hooks_obj = hooks
+        .as_object_mut()
+        .ok_or("\"hooks\" in the settings file is not an object. Nothing was changed")?;
+    let pre = hooks_obj
+        .entry("PreToolUse")
+        .or_insert_with(|| serde_json::json!([]));
+    let arr = pre
+        .as_array_mut()
+        .ok_or("\"PreToolUse\" in the settings file is not a list. Nothing was changed")?;
+
+    for entry in arr.iter_mut() {
+        if let Some(list) = entry.get_mut("hooks").and_then(|h| h.as_array_mut()) {
+            list.retain(|h| {
+                !h.get("command")
+                    .and_then(|c| c.as_str())
+                    .map(is_veil_hook_command)
+                    .unwrap_or(false)
+            });
+        }
+    }
+    arr.retain(|entry| {
+        entry
+            .get("hooks")
+            .and_then(|h| h.as_array())
+            .map(|l| !l.is_empty())
+            .unwrap_or(true)
+    });
+    if install {
+        arr.push(serde_json::json!({
+            "matcher": "Bash",
+            "hooks": [{ "type": "command", "command": command }]
+        }));
+    }
+    if arr.is_empty() {
+        hooks_obj.remove("PreToolUse");
+    }
+    if hooks_obj.is_empty() {
+        obj.remove("hooks");
+    }
+    Ok(serde_json::to_string_pretty(&root).unwrap() + "\n")
+}
+
+fn run_hook_setup(install: bool, extra_flags: &[&str], cfg_arg: Option<&str>, auto_allow: bool) -> i32 {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "veil".to_string());
+    let mut command = format!("{} hook", shell_quote(&exe));
+    if auto_allow {
+        command.push_str(" --allow");
+    }
+    for flag in extra_flags {
+        command.push_str(&format!(" {}", flag));
+    }
+    if let Some(c) = cfg_arg {
+        command.push_str(&format!(" --config {}", shell_quote(c)));
+    }
+    let path = Path::new(".claude").join("settings.local.json");
+    let existing = fs::read_to_string(&path).ok();
+    if !install && existing.is_none() {
+        println!("Nothing to remove: {} does not exist.", path.display());
+        return 0;
+    }
+    match merge_hook_settings(existing.as_deref(), &command, install) {
+        Ok(text) => {
+            if let Some(dir) = path.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            if let Err(e) = fs::write(&path, text) {
+                eprintln!("veil hook: could not write {}: {}", path.display(), e);
+                return 2;
+            }
+            if install {
+                println!("Installed the Veil hook in {}.", path.display());
+                println!("Claude Code now runs its Bash commands through Veil. Remove it with: veil hook --uninstall");
+            } else {
+                println!("Removed the Veil hook from {}.", path.display());
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("veil hook: {}", e);
+            2
+        }
+    }
+}
+
 fn run_hook(args: &[String], extra_flags: &[&str], cfg_arg: Option<&str>) -> i32 {
+    let auto_allow_flag = args.iter().any(|a| a == "--allow");
+    if args.iter().any(|a| a == "--install") {
+        return run_hook_setup(true, extra_flags, cfg_arg, auto_allow_flag);
+    }
+    if args.iter().any(|a| a == "--uninstall") {
+        return run_hook_setup(false, extra_flags, cfg_arg, auto_allow_flag);
+    }
     if args.iter().any(|a| a == "--print-config") {
         println!("{}", HOOK_CONFIG);
         eprintln!("Add this to .claude/settings.local.json in your project (merge it with any existing hooks).");
@@ -856,10 +1273,34 @@ fn main() {
         .position(|a| a == "--config")
         .and_then(|i| flags.get(i + 1))
         .map(|s| s.as_str());
+    let pack_arg = flags
+        .iter()
+        .position(|a| a == "--pack")
+        .and_then(|i| flags.get(i + 1))
+        .map(|s| s.as_str());
+    let report_file = flags
+        .iter()
+        .position(|a| a == "--report-file")
+        .and_then(|i| flags.get(i + 1))
+        .map(|s| s.as_str());
+
+    if args.first().map(|s| s.as_str()) == Some("packs") {
+        print_packs();
+        return;
+    }
 
     // Hook mode does not read the config itself; the wrapped `veil run` does.
     if args.first().map(|s| s.as_str()) == Some("hook") {
         let mut extra: Vec<&str> = Vec::new();
+        if let Some(list) = pack_arg {
+            let names: Vec<String> = list.split(',').map(|n| n.trim().to_string()).collect();
+            if let Err(e) = validate_packs(&names) {
+                eprintln!("veil: {}", e);
+                exit(2);
+            }
+            extra.push("--pack");
+            extra.push(list);
+        }
         if strict {
             extra.push("--strict");
         }
@@ -869,7 +1310,18 @@ fn main() {
         exit(run_hook(&args[1..], &extra, cfg_arg));
     }
 
-    let cfg = load_config(cfg_arg.unwrap_or("veil.toml"));
+    let mut cfg = load_config(cfg_arg.unwrap_or("veil.toml"));
+    if let Some(list) = pack_arg {
+        for n in list.split(',').map(|n| n.trim()).filter(|n| !n.is_empty()) {
+            if !cfg.packs.iter().any(|x| x == n) {
+                cfg.packs.push(n.to_string());
+            }
+        }
+    }
+    if let Err(e) = validate_packs(&cfg.packs) {
+        eprintln!("veil: {}", e);
+        exit(2);
+    }
     let rules = build_rules(&cfg, strict);
     let mut counts = vec![0usize; rules.len()];
     let mut mapper = if numbered {
@@ -877,6 +1329,12 @@ fn main() {
     } else {
         None
     };
+
+    // veil policy
+    if args.first().map(|s| s.as_str()) == Some("policy") {
+        print_policy(cfg_arg.unwrap_or("veil.toml"), &cfg);
+        exit(0);
+    }
 
     // veil eval CORPUS.jsonl
     if args.first().map(|s| s.as_str()) == Some("eval") {
@@ -910,6 +1368,11 @@ fn main() {
                 if report {
                     print_report(&rules, &counts);
                 }
+                if let Some(f) = report_file {
+                    if let Err(e) = write_audit(f, "run", strict, numbered, &cfg, &rules, &counts) {
+                        eprintln!("veil: {}", e);
+                    }
+                }
                 exit(o.status.code().unwrap_or(1));
             }
             Err(e) => {
@@ -930,6 +1393,11 @@ fn main() {
     }
     if report {
         print_report(&rules, &counts);
+    }
+    if let Some(f) = report_file {
+        if let Err(e) = write_audit(f, "pipe", strict, numbered, &cfg, &rules, &counts) {
+            eprintln!("veil: {}", e);
+        }
     }
 }
 
@@ -1459,5 +1927,201 @@ mod tests {
         // normal mode leaves both alone
         let text = "Height 190 cm and his mother";
         assert_eq!(clean(text, &default_rules()), text);
+    }
+
+    // ---------- team features ----------
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("veil-test-{}-{}", std::process::id(), tag));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn with_packs(packs: &[&str]) -> Vec<Rule> {
+        let cfg = Config {
+            packs: packs.iter().map(|p| p.to_string()).collect(),
+            ..Config::default()
+        };
+        build_rules(&cfg, false)
+    }
+
+    #[test]
+    fn de_health_pack_hides_german_health_identifiers() {
+        let rules = with_packs(&["de-health"]);
+        assert_eq!(
+            clean("Steuer-ID: 12 345 678 901 ok", &rules),
+            "[REDACTED:steuer_id] ok"
+        );
+        assert_eq!(
+            clean("RV 65 180270 W 004 und 65180270W004", &rules),
+            "RV [REDACTED:rv_number] und [REDACTED:rv_number]"
+        );
+        assert_eq!(clean("Diagnose: E11.9 stabil", &rules), "[REDACTED:icd_code] stabil");
+        assert_eq!(
+            clean("Fallnummer: F-2024-0815 offen", &rules),
+            "[REDACTED:case_number] offen"
+        );
+    }
+
+    #[test]
+    fn packs_are_off_unless_asked_for() {
+        let text = "RV 65 180270 W 004";
+        assert_eq!(clean(text, &default_rules()), text);
+    }
+
+    #[test]
+    fn eu_finance_pack_hides_bic_and_vat_numbers() {
+        let rules = with_packs(&["eu-finance"]);
+        assert_eq!(clean("BIC: COBADEFFXXX", &rules), "[REDACTED:bic]");
+        assert_eq!(clean("VAT DE123456789 ok", &rules), "VAT [REDACTED:vat_id] ok");
+        // a plain word is left alone
+        assert_eq!(clean("the bic pen", &rules), "the bic pen");
+    }
+
+    #[test]
+    fn unknown_packs_are_rejected_with_the_list_of_known_ones() {
+        assert!(validate_packs(&["de-health".to_string()]).is_ok());
+        let err = validate_packs(&["nope".to_string()]).unwrap_err();
+        assert!(err.contains("nope") && err.contains("de-health") && err.contains("eu-finance"));
+    }
+
+    #[test]
+    fn a_policy_can_extend_a_shared_policy_file() {
+        let dir = temp_dir("extends");
+        fs::create_dir_all(dir.join("shared")).unwrap();
+        fs::create_dir_all(dir.join("proj")).unwrap();
+        fs::write(
+            dir.join("shared/team.toml"),
+            "names = [\"Max\"]\npacks = [\"de-health\"]\n[[rules]]\nname = \"patient_id\"\npattern = 'PAT-\\d{6}'\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("proj/veil.toml"),
+            "extends = [\"../shared/team.toml\"]\nnames = [\"Max\", \"Anna\"]\nplaces = [\"Straubing\"]\n",
+        )
+        .unwrap();
+        let cfg = read_config(&dir.join("proj/veil.toml"), 0).unwrap();
+        assert_eq!(cfg.names, vec!["Max".to_string(), "Anna".to_string()]); // no duplicate
+        assert_eq!(cfg.places, vec!["Straubing".to_string()]);
+        assert_eq!(cfg.packs, vec!["de-health".to_string()]);
+        assert_eq!(cfg.rules.len(), 1);
+        assert!(cfg.extends.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_shared_policy_file_is_an_error_not_silently_skipped() {
+        let dir = temp_dir("missing");
+        fs::write(dir.join("veil.toml"), "extends = [\"nope.toml\"]\n").unwrap();
+        let err = read_config(&dir.join("veil.toml"), 0).unwrap_err();
+        assert!(err.contains("nope.toml"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extends_loops_are_stopped() {
+        let dir = temp_dir("loop");
+        fs::write(dir.join("a.toml"), "extends = [\"b.toml\"]\n").unwrap();
+        fs::write(dir.join("b.toml"), "extends = [\"a.toml\"]\n").unwrap();
+        let err = read_config(&dir.join("a.toml"), 0).unwrap_err();
+        assert!(err.contains("levels deep"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn policy_fingerprint_ignores_order_and_changes_with_content() {
+        let a = Config {
+            names: vec!["Max".to_string(), "Anna".to_string()],
+            packs: vec!["de-health".to_string()],
+            ..Config::default()
+        };
+        let b = Config {
+            names: vec!["Anna".to_string(), "Max".to_string()],
+            packs: vec!["de-health".to_string()],
+            ..Config::default()
+        };
+        let c = Config {
+            names: vec!["Max".to_string()],
+            packs: vec!["de-health".to_string()],
+            ..Config::default()
+        };
+        assert_eq!(policy_fingerprint(&a), policy_fingerprint(&b));
+        assert_ne!(policy_fingerprint(&a), policy_fingerprint(&c));
+        assert_eq!(policy_fingerprint(&a).len(), 16);
+        // the fingerprint does not contain the names
+        assert!(!policy_fingerprint(&a).contains("Max"));
+    }
+
+    #[test]
+    fn utc_iso_formats_known_moments() {
+        assert_eq!(utc_iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_iso(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(utc_iso(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn audit_reports_hold_counts_and_never_the_data() {
+        let rules = default_rules();
+        let mut counts = vec![0usize; rules.len()];
+        let secret = "anna.private@clinic.de";
+        let cleaned = redact(&format!("mail {}", secret), &rules, &mut counts);
+        assert!(!cleaned.contains(secret));
+        let info = AuditInfo {
+            mode: "run",
+            strict: false,
+            numbered: false,
+            when: "2026-01-01T00:00:00Z".to_string(),
+        };
+        let cfg = Config::default();
+        let by_type = audit_counts(&rules, &counts);
+        let json = audit_json(&info, &cfg, &by_type);
+        let md = audit_markdown(&info, &cfg, &by_type);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["hidden_total"], 1);
+        assert_eq!(v["hidden_by_type"]["email"], 1);
+        assert_eq!(v["mode"], "run");
+        assert!(!json.contains("anna") && !md.contains("anna") && !json.contains(secret));
+        assert!(md.contains("| email | 1 |"));
+    }
+
+    #[test]
+    fn hook_install_keeps_other_settings_and_is_repeatable() {
+        let existing = r#"{"permissions":{"allow":["Bash(ls)"]},"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"my-linter"}]}]}}"#;
+        let cmd = "'/usr/local/bin/veil' hook --strict";
+        let once = merge_hook_settings(Some(existing), cmd, true).unwrap();
+        let twice = merge_hook_settings(Some(&once), cmd, true).unwrap();
+        assert_eq!(once, twice); // running it again changes nothing
+        let v: serde_json::Value = serde_json::from_str(&once).unwrap();
+        assert_eq!(v["permissions"]["allow"][0], "Bash(ls)");
+        let entries = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(entries.len(), 2); // the linter and Veil
+        assert!(once.contains("my-linter") && once.contains("hook --strict"));
+    }
+
+    #[test]
+    fn hook_install_updates_changed_flags_instead_of_adding_a_second_hook() {
+        let first = merge_hook_settings(None, "'/bin/veil' hook", true).unwrap();
+        let second = merge_hook_settings(Some(&first), "'/bin/veil' hook --strict", true).unwrap();
+        assert_eq!(second.matches("/bin/veil").count(), 1);
+        assert!(second.contains("--strict"));
+    }
+
+    #[test]
+    fn hook_uninstall_removes_only_veil() {
+        let existing = r#"{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"my-linter"}]}]}}"#;
+        let installed = merge_hook_settings(Some(existing), "'/bin/veil' hook", true).unwrap();
+        let removed = merge_hook_settings(Some(&installed), "", false).unwrap();
+        assert!(removed.contains("my-linter") && !removed.contains("veil"));
+        // when Veil was the only hook, the empty hooks section is removed too
+        let only = merge_hook_settings(None, "'/bin/veil' hook", true).unwrap();
+        let gone = merge_hook_settings(Some(&only), "", false).unwrap();
+        assert!(!gone.contains("hooks"));
+    }
+
+    #[test]
+    fn hook_install_refuses_to_overwrite_a_broken_settings_file() {
+        let err = merge_hook_settings(Some("{ not json"), "'/bin/veil' hook", true).unwrap_err();
+        assert!(err.contains("Nothing was changed"));
     }
 }

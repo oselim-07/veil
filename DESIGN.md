@@ -96,7 +96,7 @@ cat >> DESIGN.md << 'EOF'
 - `--git` checks only files changed in the current Git repository (changed files and new files).
 - Exit code 1 when something is found and 0 when clean, so it can be used before a commit or in a script.
 - Files that are not text, larger than 1 MB, or symbolic links are skipped. The folders `.git`, `target` and `node_modules` are skipped.
-- 40 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
+- 54 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
 - Privacy check: Veil makes no network calls and writes no files; scan reports contain locations and counts only.
 
 ## 7. Update: strict mode and Claude Code hook
@@ -125,3 +125,12 @@ cat >> DESIGN.md << 'EOF'
 - Two test files are used. `examples/corpus.jsonl` (45 records) was used while writing the rules, so it flatters Veil: normal mode hides 30 of 36 sensitive items (83.3%) with 1 of 41 harmless items hidden by mistake; strict mode hides 35 of 36 (97.2%) with 6 of 41 by mistake. `examples/holdout.jsonl` (31 records) was written before the rules were checked against it and was never tuned to: normal mode hides 20 of 35 (57.1%) and strict mode 28 of 35 (80.0%), with no harmless item hidden by mistake. The holdout numbers are the honest ones. Both files are small and hand-written, so the numbers are a guide, not a guarantee.
 - Still missed: names without a label, most place names, relationships in free text and values such as blood pressure, because there is no pattern to match.
 - Automated tests (40) cover the new rules, the checksum and two guards that the measured quality on both test files does not get worse.
+
+## 10. Update: team features
+
+- Rule packs: `--pack NAME` (or `packs = [...]` in `veil.toml`) adds built-in sets of rules. `de-health` covers German health data (tax ID, pension insurance number, ICD-10 codes after a label, case and patient numbers) and `eu-finance` covers BIC/SWIFT codes after a label and EU VAT numbers. Pack rules run before the general rules, and an unknown pack name is an error. `veil packs` lists them.
+- Shared policy: `extends = ["path"]` in `veil.toml` pulls in other policy files (names, places, packs and rules), with paths relative to the file that lists them. A missing shared file is an error, so a team policy is never silently skipped, and loops are stopped after 5 levels. `veil policy` prints counts and a fingerprint (FNV-1a over the sorted policy) so a team can check that everyone uses the same rules. The fingerprint does not show the names.
+- Audit reports: `--report-file FILE` writes JSON (or Markdown for `.md`) with the time, mode, settings, packs, policy fingerprint and counts per type. It never contains the data, and the command line is not recorded either, because it could contain data.
+- Hook setup: `veil hook --install` merges the Veil hook into `.claude/settings.local.json`, keeps other settings and hooks, replaces an older Veil hook instead of adding a second one, and refuses to touch a file that is not valid JSON. `--uninstall` removes only Veil's hook.
+- The open-source tool contains these features, so they are free. The planned Team plan is the service around them: maintained packs, a policy set up with the team and support.
+- 14 further tests cover packs, `extends`, the fingerprint, the audit report (no data in it), the timestamp conversion and the hook install and uninstall.
