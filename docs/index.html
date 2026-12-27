@@ -5,144 +5,530 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Veil: keep patient data out of your AI agent</title>
 <meta name="description" content="Veil hides personal and health data in command output before AI coding agents see it.">
+<meta name="theme-color" content="#EDF1F4" id="themecolor">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230E1A26'/%3E%3Crect x='6' y='9' width='20' height='5' fill='%23fff'/%3E%3Crect x='6' y='18' width='12' height='5' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&display=swap" rel="stylesheet">
+<script>
+(function () {
+  var t = null;
+  try { t = localStorage.getItem('veil-theme'); } catch (e) {}
+  if (t !== 'dark' && t !== 'light') {
+    t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  }
+  document.documentElement.dataset.theme = t;
+  document.documentElement.classList.add('js');
+})();
+</script>
 <style>
-  :root { --bg:#0e1116; --card:#161b22; --text:#e6edf3; --muted:#9aa4b2; --accent:#58a6ff; --line:#2a313c; }
+  :root {
+    --paper: #EDF1F4;
+    --sheet: #FFFFFF;
+    --ink: #0E1A26;
+    --muted: #4F5F70;
+    --rule: #C5D0D9;
+    --code-bg: #E0E7ED;
+    --link: #075F6A;
+    --accent: #09737F;
+    --accent-ink: #FFFFFF;
+    --accent-soft: #D6EDF0;
+    --accent-light: #7CC4CC;
+    --shadow: #09737F;
+    --flag: #B42318;
+    --bar: #0E1A26;
+    --bar-edge: transparent;
+    --box: #0C1722;
+    --box-text: #DCE6EE;
+    --box-muted: #8EA2B4;
+    --serif: "IBM Plex Serif", Georgia, "Times New Roman", serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  [data-theme="dark"] {
+    --paper: #0A1219;
+    --sheet: #111D29;
+    --ink: #E8EEF3;
+    --muted: #9DB0C1;
+    --rule: #2A3C4D;
+    --code-bg: #1B2B3A;
+    --link: #62CCD8;
+    --accent: #2BB3C2;
+    --accent-ink: #03161B;
+    --accent-soft: #11323C;
+    --accent-light: #1E7C88;
+    --shadow: #1A6F7A;
+    --flag: #FF8077;
+    --bar: #000000;
+    --bar-edge: #4A5F72;
+    --box: #070E14;
+    --box-text: #DCE6EE;
+    --box-muted: #8EA2B4;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
-  .wrap { max-width: 900px; margin: 0 auto; padding: 0 20px; }
-  header { padding: 80px 0 40px; text-align:center; }
-  h1 { font-size: 3rem; margin: 0 0 10px; letter-spacing: -1px; }
-  .tag { color: var(--text); font-size: 1.5rem; max-width: 620px; margin: 0 auto 28px; }
-.sub { color: var(--muted); max-width: 620px; margin: -12px auto 28px; }
-.sub { color: var(--muted); max-width: 620px; margin: -12px auto 28px; }
-  .btn { display:inline-block; background:var(--accent); color:#04121f; padding:12px 22px; border-radius:8px; text-decoration:none; font-weight:600; margin:4px; }
-  .btn.alt { background:transparent; color:var(--text); border:1px solid var(--line); }
-  section { padding: 36px 0; border-top: 1px solid var(--line); }
-  h2 { margin-top:0; font-size:1.6rem; }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
-  .card h3 { margin-top:0; }
-  pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; overflow-x:auto; font-size:0.9rem; }
-  code { font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .redacted { color:#ff7b72; }
-  table { width:100%; border-collapse: collapse; }
-  th, td { text-align:left; padding:10px; border-bottom:1px solid var(--line); }
-  a { color: var(--accent); }
-  footer { padding: 30px 0 60px; color: var(--muted); text-align:center; font-size:0.9rem; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 1.0625rem; line-height: 1.62; -webkit-font-smoothing: antialiased; }
+  a { color: var(--link); text-underline-offset: 3px; }
+  a:hover { color: var(--ink); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+  code { font-family: var(--mono); font-size: 0.86em; background: var(--code-bg); padding: 0.1em 0.38em; border-radius: 3px; }
+  p { margin: 0 0 1em; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+
+  /* top bar */
+  .top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .mark { font-family: var(--serif); font-weight: 600; font-size: 1.35rem; letter-spacing: -0.01em; text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; gap: 10px; }
+  .mark i { display: inline-block; width: 22px; height: 22px; background: var(--accent); border-radius: 4px; position: relative; }
+  .mark i::before, .mark i::after { content: ""; position: absolute; left: 4px; height: 4px; background: var(--accent-ink); }
+  .mark i::before { top: 6px; width: 14px; }
+  .mark i::after { top: 12px; width: 8px; }
+  .nav { display: flex; align-items: center; }
+  .nav a { margin-left: 24px; color: var(--ink); text-decoration: none; font-size: 0.95rem; }
+  .nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .theme { display: none; margin-left: 24px; font: inherit; font-size: 0.88rem; color: var(--ink); background: transparent; border: 1px solid var(--rule); border-radius: 4px; padding: 4px 11px; cursor: pointer; }
+  .js .theme { display: inline-block; }
+  .theme:hover { border-color: var(--ink); }
+
+  /* hero */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 64px; align-items: center; padding: 56px 0 84px; }
+  h1 { font-family: var(--serif); font-weight: 600; font-size: clamp(2.4rem, 4.6vw, 3.9rem); line-height: 1.05; letter-spacing: -0.025em; margin: 0 0 22px; text-wrap: balance; }
+  .lede { font-size: 1.2rem; max-width: 30em; color: var(--muted); margin-bottom: 30px; }
+  .btn { display: inline-block; padding: 12px 22px; border-radius: 4px; font-weight: 500; text-decoration: none; margin: 0 10px 10px 0; border: 1px solid var(--ink); }
+  .btn.solid { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.solid:hover { filter: brightness(1.12); color: var(--accent-ink); }
+  .btn.line { color: var(--ink); background: transparent; }
+  .btn.line:hover { background: var(--ink); color: var(--paper); }
+
+  /* the demo panel */
+  .panel { background: var(--sheet); border: 1px solid var(--ink); border-radius: 4px; box-shadow: 8px 8px 0 var(--shadow); margin: 0; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
+  .panel-head .what { font-size: 0.9rem; color: var(--muted); }
+  .control { display: none; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; }
+  .js .control { display: inline-flex; }
+  .control button { font: inherit; font-size: 0.88rem; padding: 6px 14px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
+  .control button + button { border-left: 1px solid var(--ink); }
+  .control button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+  .term { font-family: var(--mono); font-size: 0.88rem; line-height: 1.75; padding: 20px 18px 22px; overflow-wrap: anywhere; }
+  .term .prompt { color: var(--muted); user-select: none; }
+  .term .out { margin-top: 12px; }
+  .term .report { margin-top: 14px; color: var(--muted); }
+  .term .report b { color: var(--ink); font-weight: 500; }
+  .panel[data-mode="without"] .report { display: none; }
+  .s { display: inline; }
+  .panel[data-mode="with"] .s { background: var(--bar); color: #fff; padding: 2px 6px; border-radius: 2px; box-shadow: 0 0 0 1px var(--bar-edge); }
+  .panel[data-mode="without"] .s { border-bottom: 2px solid var(--flag); }
+  .stamp { animation: stamp 0.38s cubic-bezier(.3,.7,.2,1) backwards; }
+  @keyframes stamp { from { clip-path: inset(-2px 100% -2px -2px); } to { clip-path: inset(-2px -2px -2px -2px); } }
+  .panel-foot { border-top: 1px solid var(--rule); padding: 10px 16px; font-size: 0.85rem; color: var(--muted); }
+
+  /* sections as document rows */
+  .row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; padding: 48px 0; border-top: 1px solid var(--ink); }
+  .row > h2 { font-family: var(--serif); font-weight: 600; font-size: 1.3rem; line-height: 1.25; letter-spacing: -0.01em; margin: 0; position: sticky; top: 24px; align-self: start; }
+  .body { max-width: 760px; min-width: 0; }
+  .body > :last-child { margin-bottom: 0; }
   .note { color: var(--muted); font-size: 0.95rem; }
+
+  /* how it works */
+  .flow { display: grid; grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1fr) 92px minmax(0, 1fr); align-items: stretch; margin: 6px 0 22px; }
+  .node { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 18px 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .node h3 { font-family: var(--serif); font-weight: 600; font-size: 1.15rem; margin: 0; }
+  .node p { margin: 0; font-size: 0.95rem; color: var(--muted); }
+  .node.veil { border: 2px solid var(--accent); background: var(--accent-soft); }
+  .node.veil p { color: var(--ink); }
+  .sample { font-family: var(--mono); font-size: 0.8rem; line-height: 1.6; background: var(--code-bg); border-radius: 3px; padding: 8px 10px; margin-top: auto; overflow-wrap: anywhere; }
+  .sample .r { background: var(--bar); color: #fff; padding: 1px 4px; border-radius: 2px; box-shadow: 0 0 0 1px var(--bar-edge); }
+  .sample .raw { border-bottom: 2px solid var(--flag); }
+  .arrow { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 0.78rem; color: var(--muted); text-align: center; padding: 0 6px; }
+  .arrow i { display: block; position: relative; width: 100%; height: 2px; background: var(--accent); margin-top: 6px; }
+  .arrow i::after { content: ""; position: absolute; right: -1px; top: -4px; border-left: 8px solid var(--accent); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+
+  /* feature list */
+  .feat { margin: 0; }
+  .feat > div { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
+  .feat > div:first-child { padding-top: 0; }
+  .feat > div:last-child { border-bottom: 0; padding-bottom: 0; }
+  .feat dt { font-weight: 600; }
+  .feat dd { margin: 0; }
+
+  /* measured bars */
+  .bars { margin: 26px 0 22px; }
+  .bar { display: grid; grid-template-columns: 120px minmax(0, 1fr) 140px; gap: 16px; align-items: center; margin-bottom: 14px; }
+  .bar .lab { font-weight: 500; }
+  .track { height: 22px; background: var(--code-bg); border-radius: 2px; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); }
+  .fill.light { background: var(--accent-light); }
+  .bar .val { font-family: var(--mono); font-size: 0.9rem; }
+  .bar .val small { color: var(--muted); font-size: 0.8rem; }
+
+  /* install box */
+  .install { background: var(--box); border-radius: 4px; border: 1px solid var(--rule); margin: 6px 0 28px; overflow: hidden; }
+  .install-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-bottom: 1px solid #22364A; flex-wrap: wrap; }
+  .tabs { display: none; gap: 4px; flex-wrap: wrap; }
+  .js .tabs { display: flex; }
+  .tabs button, .copy { font: inherit; font-size: 0.85rem; color: var(--box-text); background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 5px 11px; cursor: pointer; }
+  .tabs button:hover { border-color: #3A5068; }
+  .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+  .install-title { font-size: 0.85rem; color: var(--box-muted); }
+  .js .install-title { display: none; }
+  .copy { display: none; border-color: #3A5068; }
+  .js .copy { display: inline-block; }
+  .copy:hover { background: #1A2B3B; }
+  .install pre { margin: 0; padding: 18px 20px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--box-text); font-family: var(--mono); font-size: 0.86rem; line-height: 1.8; }
+  .install :focus-visible { outline-color: var(--accent); }
+
+  /* download table */
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 12px 14px 12px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; border-bottom: 1px solid var(--ink); }
+  td a { font-family: var(--mono); font-size: 0.9rem; text-underline-offset: 6px; }
+
+  /* pricing and scope */
+  .cols { display: grid; gap: 0; }
+  .cols.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cols.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .col { padding: 0 26px; border-left: 1px solid var(--rule); }
+  .col:first-child { padding-left: 0; border-left: 0; }
+  .col h3 { font-family: var(--serif); font-weight: 600; font-size: 1.15rem; margin: 0 0 6px; }
+  .price { font-family: var(--serif); font-size: 1.5rem; font-weight: 500; line-height: 1.25; margin: 0 0 12px; color: var(--link); }
+  .price small { display: block; font-family: var(--sans); font-size: 0.85rem; color: var(--muted); font-weight: 400; }
+
+  ul.plain { margin: 0 0 1em; padding-left: 1.1em; }
+  ul.plain li { margin-bottom: 0.6em; }
+  ul.plain li::marker { color: var(--accent); }
+
+  .limits { border: 1px solid var(--ink); background: var(--sheet); padding: 22px 24px; border-radius: 4px; }
+
+  footer { border-top: 1px solid var(--ink); padding: 30px 0 64px; color: var(--muted); font-size: 0.95rem; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  @media (max-width: 900px) {
+    .hero { grid-template-columns: 1fr; gap: 44px; padding: 28px 0 60px; }
+    .row { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 36px 0; }
+    .row > h2 { position: static; }
+    .feat > div { grid-template-columns: 1fr; gap: 4px; }
+    .cols.three, .cols.two { grid-template-columns: 1fr; }
+    .col, .col:first-child { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--rule); margin-top: 18px; }
+    .col:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+    .bar { grid-template-columns: 1fr; gap: 4px; }
+    .flow { grid-template-columns: 1fr; }
+    .arrow { flex-direction: row; gap: 12px; padding: 10px 0 10px 24px; justify-content: flex-start; }
+    .arrow i { width: 2px; height: 34px; margin: 0; order: -1; }
+    .arrow i::after { right: auto; left: -4px; top: auto; bottom: -1px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid var(--accent); border-bottom: 0; }
+  }
+  @media (max-width: 520px) {
+    .wrap { padding: 0 18px; }
+    .panel { box-shadow: 5px 5px 0 var(--shadow); }
+    .nav a:first-of-type { display: none; }
+    .theme { margin-left: 16px; }
+    .nav a { margin-left: 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .stamp { animation: none; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
 
-<header>
-  <h1>Veil</h1>
-  <p class="tag">Your agent sees the output. Not the patient.</p>
-  <p class="sub">The privacy layer between your terminal and your AI. Veil hides personal and health data in command output, with a report of what was hidden.</p>
-  <a class="btn" href="#download">Download</a>
-  <a class="btn alt" href="https://github.com/oselim-07/veil">View on GitHub</a>
+<div class="top">
+  <a class="mark" href="#" aria-label="Veil"><i aria-hidden="true"></i>Veil</a>
+  <nav class="nav" aria-label="Main">
+    <a href="#download">Download</a>
+    <a href="https://github.com/oselim-07/veil">GitHub</a>
+    <button type="button" class="theme" id="theme">Dark mode</button>
+  </nav>
+</div>
+
+<header class="hero">
+  <div>
+    <h1>Your agent sees the output. Not the patient.</h1>
+    <p class="lede">The privacy layer between your terminal and your AI. Veil hides personal and health data in command output, with a report of what was hidden.</p>
+    <a class="btn solid" href="#download">Download</a>
+    <a class="btn line" href="https://github.com/oselim-07/veil">View on GitHub</a>
+  </div>
+
+  <figure class="panel" data-mode="with" aria-label="Demo with fake data">
+    <div class="panel-head">
+      <span class="what">What the agent reads</span>
+      <div class="control" role="group" aria-label="Show output without or with Veil">
+        <button type="button" data-mode="without" aria-pressed="false">Without Veil</button>
+        <button type="button" data-mode="with" aria-pressed="true">With Veil</button>
+      </div>
+    </div>
+    <div class="term">
+      <div><span class="prompt">$ </span><span id="cmd">veil run --report -- cat patient.txt</span></div>
+      <div class="out">Patient <span class="s" data-label="name" data-raw="Max">[REDACTED:name]</span> (<span class="s" data-label="patient_id" data-raw="PAT-123456">[REDACTED:patient_id]</span>), contact <span class="s" data-label="name" data-raw="Anna Müller">[REDACTED:name]</span>, born <span class="s" data-label="date" data-raw="12.03.1985">[REDACTED:date]</span>, mail <span class="s" data-label="email" data-raw="max@clinic.de">[REDACTED:email]</span></div>
+      <div class="report">--- veil report ---<br>email: <b>1</b><br>date: <b>1</b><br>patient_id: <b>1</b><br>name: <b>2</b></div>
+    </div>
+    <div class="panel-foot">Fake data. The report shows counts only, never the data.</div>
+  </figure>
 </header>
 
-<section id="problem">
+<section class="row" id="problem">
   <h2>The problem</h2>
-  <p>AI coding agents run commands and read the output. That output can contain patient names, insurance numbers, IBANs, emails and passwords. Once it is in the agent's context, it has left your machine. Teams that handle health data in Europe have to follow the principles of data minimisation and data protection by design, but nothing sits between the terminal and the agent to help with that.</p>
+  <div class="body">
+    <p>AI coding agents run commands and read the output. That output can contain patient names, insurance numbers, IBANs, emails and passwords. Once it is in the agent's context, it has left your machine. Teams that handle health data in Europe have to follow the principles of data minimisation and data protection by design, but nothing sits between the terminal and the agent to help with that.</p>
+  </div>
 </section>
 
-<section id="how">
+<section class="row" id="flow">
+  <h2>How it works</h2>
+  <div class="body" style="max-width:none">
+    <div class="flow">
+      <div class="node">
+        <h3>Your project</h3>
+        <p>Commands, logs and files that contain real data.</p>
+        <div class="sample"><span class="raw">Max</span>, <span class="raw">max@clinic.de</span></div>
+      </div>
+      <div class="arrow" aria-hidden="true"><span>raw output</span><i></i></div>
+      <div class="node veil">
+        <h3>Veil</h3>
+        <p>Matches patterns and your own rules, replaces each value with a placeholder and counts what it hid.</p>
+      </div>
+      <div class="arrow" aria-hidden="true"><span>cleaned output</span><i></i></div>
+      <div class="node">
+        <h3>AI agent</h3>
+        <p>Reads the placeholders and still sees the structure of the data.</p>
+        <div class="sample"><span class="r">[REDACTED:name]</span>, <span class="r">[REDACTED:email]</span></div>
+      </div>
+    </div>
+    <p class="note" style="max-width:760px">You also get a report of what was hidden: counts only, never the data. Veil makes no network calls and has no AI inside.</p>
+  </div>
+</section>
+
+<section class="row" id="how">
   <h2>What Veil does</h2>
-  <div class="grid">
-    <div class="card"><h3>Hides sensitive data</h3><p>Emails, IBANs, insurance IDs, dates, phone numbers and passwords are replaced with placeholders.</p></div>
-    <div class="card"><h3>Wraps any command</h3><p><code>veil run -- cat patient.txt</code> runs the command and cleans the output. The exit code is preserved.</p></div>
-    <div class="card"><h3>Audit report</h3><p><code>--report</code> shows how many items of each type were hidden. Counts only, never the data.</p></div>
-    <div class="card"><h3>Your own rules</h3><p>A <code>veil.toml</code> file adds names and custom ID formats, such as your clinic's patient numbers.</p></div>
-    <div class="card"><h3>Scan files and Git changes</h3><p><code>veil scan</code> checks a folder or the files you changed and reports file, line and type as text, JSON or Markdown. It exits with code 1 when it finds something, so it fits into checks before a commit.</p></div>
-    <div class="card"><h3>Strict mode and agent hook</h3><p><code>--strict</code> hides more when you want to be careful. <code>veil hook</code> (experimental) makes Claude Code run its terminal commands through Veil, so the agent only sees cleaned output.</p></div>
-    <div class="card"><h3>Numbered placeholders</h3><p><code>--numbered</code> gives each value its own number, such as <code>[REDACTED:email_1]</code>, so an AI agent can follow that two lines are about the same person without seeing who it is.</p></div>
-    <div class="card"><h3>Measured, not promised</h3><p><code>veil eval</code> checks Veil against a test file of fake records. On a separate test set that the rules were never tuned to, strict mode hides 80% of the sensitive items and normal mode 57%, with no harmless item hidden by mistake. It still misses names without a label, most place names and free-text relationships.</p></div>
+  <div class="body">
+    <dl class="feat">
+      <div><dt>Hides sensitive data</dt><dd>Emails, IBANs, insurance IDs, dates, phone numbers, passwords, card numbers, labelled names and addresses, and common diagnoses are replaced with placeholders.</dd></div>
+      <div><dt>Wraps any command</dt><dd><code>veil run -- cat patient.txt</code> runs the command and cleans the output. The exit code is preserved.</dd></div>
+      <div><dt>Audit report</dt><dd><code>--report</code> shows how many items of each type were hidden. Counts only, never the data.</dd></div>
+      <div><dt>Your own rules</dt><dd>A <code>veil.toml</code> file adds names, places and custom ID formats, such as your clinic's patient numbers.</dd></div>
+      <div><dt>Rule packs</dt><dd><code>--pack de-health</code> adds rules for German health data: tax ID, pension insurance number, ICD-10 codes after a label, case and patient numbers. <code>--pack eu-finance</code> adds BIC/SWIFT codes and EU VAT numbers.</dd></div>
+      <div><dt>One policy for the team</dt><dd>Projects pull in a shared policy file with <code>extends</code> in <code>veil.toml</code>. <code>veil policy</code> prints a fingerprint, so a team can check that everyone uses the same rules.</dd></div>
+      <div><dt>Exportable audit reports</dt><dd><code>--report-file audit.json</code> (or <code>.md</code>) writes the time, the settings and how many items of each type were hidden. Never the data.</dd></div>
+      <div><dt>Scan files and Git changes</dt><dd><code>veil scan</code> checks a folder or the files you changed and reports file, line and type as text, JSON or Markdown. It exits with code 1 when it finds something, so it fits into checks before a commit.</dd></div>
+      <div><dt>Strict mode and agent hook</dt><dd><code>--strict</code> hides more when you want to be careful. <code>veil hook</code> (experimental) makes Claude Code run its terminal commands through Veil, so the agent only sees cleaned output. <code>veil hook --install</code> sets it up in one command and keeps your other settings.</dd></div>
+      <div><dt>Numbered placeholders</dt><dd><code>--numbered</code> gives each value its own number, such as <code>[REDACTED:email_1]</code>, so an AI agent can follow that two lines are about the same person without seeing who it is.</dd></div>
+    </dl>
   </div>
 </section>
 
-<section id="demo">
-  <h2>Demo (fake data)</h2>
-  <p>Input:</p>
-<pre><code>Patient Max (PAT-123456), contact Anna Müller, born 12.03.1985, mail max@clinic.de</code></pre>
-  <p>Command:</p>
-<pre><code>veil run --report -- cat patient.txt</code></pre>
-  <p>What the agent sees:</p>
-<pre><code>Patient <span class="redacted">[REDACTED:name]</span> (<span class="redacted">[REDACTED:patient_id]</span>), contact <span class="redacted">[REDACTED:name]</span>, born <span class="redacted">[REDACTED:date]</span>, mail <span class="redacted">[REDACTED:email]</span>
---- veil report ---
-email: 1
-date: 1
-patient_id: 1
-name: 2</code></pre>
+<section class="row" id="measured">
+  <h2>Measured, not promised</h2>
+  <div class="body">
+    <p><code>veil eval</code> checks Veil against a test file of fake records. This is what Veil hides on a test set the rules were never tuned to (31 records, 35 sensitive items, 37 harmless ones):</p>
+    <div class="bars" role="img" aria-label="Normal mode hides 57 percent of sensitive items, strict mode hides 80 percent.">
+      <div class="bar"><span class="lab">Normal mode</span><div class="track"><div class="fill light" style="width:57.1%"></div></div><span class="val">57% <small>20 of 35</small></span></div>
+      <div class="bar"><span class="lab">Strict mode</span><div class="track"><div class="fill" style="width:80%"></div></div><span class="val">80% <small>28 of 35</small></span></div>
+    </div>
+    <p>No harmless item was hidden by mistake in either mode (0 of 37). Veil still misses names without a label, most place names and free-text relationships.</p>
+    <p class="note">On the first test file (45 records), which the rules were written against, strict mode reaches 97%. That file flatters Veil, so the untouched set is the number to trust. Both files are small and written by hand. Anyone can run <code>veil eval</code> on their own file.</p>
+  </div>
 </section>
 
-<section id="who">
+<section class="row" id="who">
   <h2>Who it is for</h2>
-  <p>Health-tech startups, clinics and digital health teams in Europe (especially DACH) that use AI coding agents on projects touching personal data. Typical users: developers, data engineers and the people responsible for data protection in those teams.</p>
+  <div class="body">
+    <p>Health-tech startups, clinics and digital health teams in Europe (especially DACH) that use AI coding agents on projects touching personal data. Typical users: developers, data engineers and the people responsible for data protection in those teams.</p>
+  </div>
 </section>
 
-<section id="download">
+<section class="row" id="download">
   <h2>Download</h2>
-  <p>Single static binary, no installation, no network calls.</p>
-  <table>
-    <tr><th>Platform</th><th>File</th></tr>
-    <tr><td>Linux ARM (aarch64)</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.6.0/aarch64-unknown-linux-musl.tar.gz">aarch64-unknown-linux-musl.tar.gz</a></td></tr>
-    <tr><td>Linux x86_64</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.6.0/x86_64-unknown-linux-musl.tar.gz">x86_64-unknown-linux-musl.tar.gz</a></td></tr>
-    <tr><td>macOS Apple Silicon</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.6.0/aarch64-apple-darwin.tar.gz">aarch64-apple-darwin.tar.gz</a></td></tr>
-    <tr><td>macOS Intel</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.6.0/x86_64-apple-darwin.tar.gz">x86_64-apple-darwin.tar.gz</a></td></tr>
-    <tr><td>Windows x86_64</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.6.0/x86_64-pc-windows-msvc.zip">x86_64-pc-windows-msvc.zip</a></td></tr>
-  </table>
-  <p class="note">Linux example: <code>tar -xzf aarch64-unknown-linux-musl.tar.gz &amp;&amp; ./veil --help</code></p>
+  <div class="body">
+    <p>Single static binary, no installation, no network calls. Pick your system and copy the commands:</p>
+    <div class="install">
+      <div class="install-head">
+        <span class="install-title">Linux x86_64 (terminal)</span>
+        <div class="tabs" role="group" aria-label="Choose your system">
+          <button type="button" data-os="linux-x64" aria-pressed="true">Linux x86_64</button>
+          <button type="button" data-os="linux-arm" aria-pressed="false">Linux ARM</button>
+          <button type="button" data-os="mac-arm" aria-pressed="false">macOS Apple Silicon</button>
+          <button type="button" data-os="mac-intel" aria-pressed="false">macOS Intel</button>
+          <button type="button" data-os="win" aria-pressed="false">Windows</button>
+        </div>
+        <button type="button" class="copy" id="copy">Copy</button>
+      </div>
+<pre id="installcmd" tabindex="0">curl -L -o veil.tar.gz https://github.com/oselim-07/veil/releases/download/v0.7.0/x86_64-unknown-linux-musl.tar.gz
+tar -xzf veil.tar.gz
+./veil --help</pre>
+    </div>
+    <p>Or download a file directly:</p>
+    <div class="tablewrap">
+    <table>
+      <tr><th>Platform</th><th>File</th></tr>
+      <tr><td>Linux ARM (aarch64)</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.7.0/aarch64-unknown-linux-musl.tar.gz">aarch64-unknown-linux-musl.tar.gz</a></td></tr>
+      <tr><td>Linux x86_64</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.7.0/x86_64-unknown-linux-musl.tar.gz">x86_64-unknown-linux-musl.tar.gz</a></td></tr>
+      <tr><td>macOS Apple Silicon</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.7.0/aarch64-apple-darwin.tar.gz">aarch64-apple-darwin.tar.gz</a></td></tr>
+      <tr><td>macOS Intel</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.7.0/x86_64-apple-darwin.tar.gz">x86_64-apple-darwin.tar.gz</a></td></tr>
+      <tr><td>Windows x86_64</td><td><a href="https://github.com/oselim-07/veil/releases/download/v0.7.0/x86_64-pc-windows-msvc.zip">x86_64-pc-windows-msvc.zip</a></td></tr>
+    </table>
+    </div>
+  </div>
 </section>
 
-<section id="pricing">
+<section class="row" id="pricing">
   <h2>Pricing</h2>
-  <div class="grid">
-    <div class="card"><h3>Free</h3><p><strong>€0</strong></p><p>The full command-line tool, open source: run, scan, reports and the config file. For individual developers, students and small projects.</p></div>
-    <div class="card"><h3>Team</h3><p><strong>€15 per developer per month (planned)</strong></p><p>Shared rule packs for health and EU data formats, one policy file for the whole team, exportable audit reports and managed hook setup for the whole team.</p></div>
-    <div class="card"><h3>Organisation</h3><p><strong>Custom price (planned)</strong></p><p>Rules built for your own record formats, setup help and support for clinics and larger health-tech companies.</p></div>
+  <div class="body" style="max-width:none">
+    <div class="cols three">
+      <div class="col"><h3>Free</h3><p class="price">€0</p><p>Everything Veil does today, open source: run, scan, reports, <code>eval</code>, strict mode, the agent hook and the team tools (rule packs, shared policy file, audit reports, hook setup). It stays free. For individual developers, students and small projects.</p></div>
+      <div class="col"><h3>Team</h3><p class="price">€15<small>per developer per month (planned)</small></p><p>Everything in Free, plus the service around it: rule packs maintained for you and updated when record formats change, a team policy file set up and reviewed with you, and priority support.</p></div>
+      <div class="col"><h3>Custom rules and support</h3><p class="price">Quoted<small>per project (planned)</small></p><p>For clinics and larger health-tech companies: rules built for your own record formats, setup help and support.</p></div>
+    </div>
+    <div style="max-width:760px; margin-top:28px">
+      <p class="note">Why this model: a security tool has to be something people can read and test, so the whole tool, team tools included, stays free and open. Teams pay for the service around it: rules that are kept current, a policy set up for them and support.</p>
+      <p class="note">Example: a team of 10 developers on the Team plan is €150 per month, or €1,800 per year.</p>
+      <p class="note">These prices are planned, not live. No payment system exists yet.</p>
+    </div>
   </div>
-  <p class="note">Why this model: a security tool has to be something people can read and test, so the core stays free and open. Teams pay when several people need to share rules, keep one policy and show what was hidden. Example: a team of 10 developers on the Team plan is €150 per month, or €1,800 per year.</p>
-  <p class="note">These prices are planned, not live. They are a starting idea to test with early users, and no payment system exists yet.</p>
 </section>
 
-<section id="growth">
+<section class="row" id="growth">
   <h2>How Veil reaches its users</h2>
-  <ul>
-    <li><strong>Open source on GitHub:</strong> a clear README, a short demo, release downloads for every platform.</li>
-    <li><strong>Useful content:</strong> short posts and guides such as how to keep patient data out of an AI coding agent, each with a demo.</li>
-    <li><strong>Communities:</strong> LinkedIn and health IT groups in the DACH region, plus developer communities for Rust and AI tools.</li>
-    <li><strong>Built into daily work:</strong> <code>veil scan --git</code> can run before a commit, so teams use it without extra effort.</li>
-    <li><strong>Early users:</strong> talk to a few health-tech developers and turn their record formats into shared rule packs.</li>
-  </ul>
-  <p class="note">What we measure: GitHub stars and downloads, the number of early users who give feedback, and requests for custom rules.</p>
-</section>
-
-<section id="scope">
-  <h2>What Veil covers, and what it does not</h2>
-  <p>An AI coding agent reads things on its own: the output of commands it runs, logs and project files. Nobody checks each one by hand, and that is the gap Veil closes.</p>
-  <div class="grid">
-    <div class="card"><h3>Covered</h3><p>What an agent reads by itself: command output and the files in a project (with <code>veil scan</code>). Example: the agent runs <code>cat patients.csv</code> to find a bug and sees placeholders instead of patient data. It still finds the bug, because it only needs the structure.</p></div>
-    <div class="card"><h3>Not covered</h3><p>What you type or paste into the chat yourself. That is your own choice, and Veil does not read it. Also anything Veil has no rule for yet: add your own rules in <code>veil.toml</code>.</p></div>
+  <div class="body">
+    <ul class="plain">
+      <li><strong>Open source on GitHub:</strong> a clear README, a short demo, release downloads for every platform.</li>
+      <li><strong>Useful content:</strong> short posts and guides such as how to keep patient data out of an AI coding agent, each with a demo.</li>
+      <li><strong>Communities:</strong> LinkedIn and health IT groups in the DACH region, plus developer communities for Rust and AI tools.</li>
+      <li><strong>Built into daily work:</strong> <code>veil scan --git</code> can run before a commit, so teams use it without extra effort.</li>
+      <li><strong>Early users:</strong> talk to a few health-tech developers and turn their record formats into shared rule packs.</li>
+    </ul>
+    <p class="note">What we measure: GitHub stars and downloads, the number of early users who give feedback, and requests for custom rules.</p>
   </div>
-  <p class="note">Veil is one layer of protection, not a guarantee. Use it together with access controls, and keep real patient data away from tools you do not trust.</p>
 </section>
 
-<section id="limits">
+<section class="row" id="scope">
+  <h2>What Veil covers, and what it does not</h2>
+  <div class="body" style="max-width:none">
+    <p style="max-width:760px">An AI coding agent reads things on its own: the output of commands it runs, logs and project files. Nobody checks each one by hand, and that is the gap Veil closes.</p>
+    <div class="cols two" style="margin-top:24px">
+      <div class="col"><h3>Covered</h3><p>What an agent reads by itself: command output and the files in a project (with <code>veil scan</code>). Example: the agent runs <code>cat patients.csv</code> to find a bug and sees placeholders instead of patient data. It still finds the bug, because it only needs the structure.</p></div>
+      <div class="col"><h3>Not covered</h3><p>What you type or paste into the chat yourself. That is your own choice, and Veil does not read it. Also anything Veil has no rule for yet: add your own rules in <code>veil.toml</code>.</p></div>
+    </div>
+    <p class="note" style="max-width:760px; margin-top:24px">Veil is one layer of protection, not a guarantee. Use it together with access controls, and keep real patient data away from tools you do not trust.</p>
+  </div>
+</section>
+
+<section class="row" id="limits">
   <h2>Limits (please read)</h2>
-  <p>Veil reduces risk but does not guarantee that nothing sensitive gets through. It uses pattern matching and a list of names you provide, so it can miss unusual formats. It hides all dates, not only birth dates. It is not legal advice and does not make a team compliant with GDPR or any other regulation. Test with fake data only.</p>
+  <div class="body">
+    <div class="limits">
+      <p style="margin:0">Veil reduces risk but does not guarantee that nothing sensitive gets through. It uses pattern matching and a list of names you provide, so it can miss unusual formats. It hides all dates, not only birth dates. It is not legal advice and does not make a team compliant with GDPR or any other regulation. Test with fake data only.</p>
+    </div>
+  </div>
 </section>
 
-<section id="roadmap">
+<section class="row" id="roadmap">
   <h2>Roadmap</h2>
-  <p>Numbers that stay the same across runs, more rule packs for European data formats, hooks for more coding agents, and streaming output for long-running commands.</p>
+  <div class="body">
+    <p>Numbers that stay the same across runs, more rule packs for European data formats, hooks for more coding agents, and streaming output for long-running commands.</p>
+  </div>
 </section>
 
 <footer>
-  Built by Omar Selim. <a href="https://github.com/oselim-07/veil">Source on GitHub</a>
+  <span>Built by Omar Selim.</span>
+  <a href="https://github.com/oselim-07/veil">Source on GitHub</a>
 </footer>
 
 </div>
+
+<script>
+(function () {
+  /* ---- theme toggle ---- */
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('theme');
+  var themeMeta = document.getElementById('themecolor');
+  function applyTheme(t, save) {
+    root.dataset.theme = t;
+    themeBtn.textContent = t === 'dark' ? 'Light mode' : 'Dark mode';
+    themeBtn.setAttribute('aria-label', t === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+    if (themeMeta) themeMeta.setAttribute('content', t === 'dark' ? '#0A1219' : '#EDF1F4');
+    if (save) { try { localStorage.setItem('veil-theme', t); } catch (e) {} }
+  }
+  applyTheme(root.dataset.theme === 'dark' ? 'dark' : 'light', false);
+  themeBtn.addEventListener('click', function () {
+    applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
+  });
+
+  /* ---- hero demo ---- */
+  var panel = document.querySelector('.panel');
+  var modeButtons = panel.querySelectorAll('.control button');
+  var spans = panel.querySelectorAll('.s');
+  var cmd = document.getElementById('cmd');
+  function show(mode, animate) {
+    var on = mode === 'with';
+    panel.dataset.mode = mode;
+    modeButtons.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.mode === mode ? 'true' : 'false'); });
+    cmd.textContent = on ? 'veil run --report -- cat patient.txt' : 'cat patient.txt';
+    spans.forEach(function (el, i) {
+      el.textContent = on ? '[REDACTED:' + el.dataset.label + ']' : el.dataset.raw;
+      el.classList.remove('stamp');
+      if (on && animate) {
+        el.style.animationDelay = (i * 130) + 'ms';
+        void el.offsetWidth;
+        el.classList.add('stamp');
+      }
+    });
+  }
+  modeButtons.forEach(function (b) {
+    b.addEventListener('click', function () { show(b.dataset.mode, true); });
+  });
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) { show('with', false); }
+  else { show('without', false); setTimeout(function () { show('with', true); }, 900); }
+
+  /* ---- install box ---- */
+  var BASE = 'https://github.com/oselim-07/veil/releases/download/v0.7.0/';
+  var targets = {
+    'linux-x64': 'x86_64-unknown-linux-musl',
+    'linux-arm': 'aarch64-unknown-linux-musl',
+    'mac-arm': 'aarch64-apple-darwin',
+    'mac-intel': 'x86_64-apple-darwin',
+    'win': 'x86_64-pc-windows-msvc'
+  };
+  function commands(os) {
+    var t = targets[os];
+    if (os === 'win') {
+      return '# Run in PowerShell\n' +
+        'Invoke-WebRequest -Uri ' + BASE + t + '.zip -OutFile veil.zip\n' +
+        'Expand-Archive veil.zip -DestinationPath .\n' +
+        '.\\veil.exe --help';
+    }
+    return 'curl -L -o veil.tar.gz ' + BASE + t + '.tar.gz\n' +
+      'tar -xzf veil.tar.gz\n' +
+      './veil --help';
+  }
+  var pre = document.getElementById('installcmd');
+  var osButtons = document.querySelectorAll('.tabs button');
+  osButtons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      osButtons.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+      pre.textContent = commands(b.dataset.os);
+    });
+  });
+  var copyBtn = document.getElementById('copy');
+  var timer = null;
+  function done() {
+    copyBtn.textContent = 'Copied';
+    clearTimeout(timer);
+    timer = setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1600);
+  }
+  copyBtn.addEventListener('click', function () {
+    var text = pre.textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+  });
+})();
+</script>
 </body>
 </html>
