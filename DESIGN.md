@@ -96,7 +96,7 @@ cat >> DESIGN.md << 'EOF'
 - `--git` checks only files changed in the current Git repository (changed files and new files).
 - Exit code 1 when something is found and 0 when clean, so it can be used before a commit or in a script.
 - Files that are not text, larger than 1 MB, or symbolic links are skipped. The folders `.git`, `target` and `node_modules` are skipped.
-- 29 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
+- 40 automated tests (`cargo test`) cover each detection rule, names and custom rules from `veil.toml`, counting, line numbers, skipping non-text files, speed on large input, and that no report format ever contains the data itself.
 - Privacy check: Veil makes no network calls and writes no files; scan reports contain locations and counts only.
 
 ## 7. Update: strict mode and Claude Code hook
@@ -114,3 +114,14 @@ cat >> DESIGN.md << 'EOF'
 - The mapping is kept in memory for one run only and is never written to disk. Numbers restart on every run, which also means each command run through the Claude Code hook starts again at 1.
 - This is pseudonymisation, not anonymisation. It reduces exposure but does not make data anonymous.
 - 7 further tests cover numbering (same value, per-type counting, spacing and case, shared mapping, unchanged default output, names, hook flag).
+
+## 9. Update: label rules, card checksum, measurement and extra rules
+
+- Label rules hide the value after a label even when the value has no pattern: `Patient:`, `Name:` (with a capitalised value), `Adresse:`/`Address:` (to the end of the line), `Geburtsdatum:`/`DOB:` and JSON fields such as `first_name`. A bare `name = "..."` is only hidden in strict mode, because it is common in developer output.
+- Card numbers (13 to 19 digits) are only hidden when they pass the Luhn checksum; strict mode hides them regardless. IBANs deliberately have no checksum filter, because a mistyped real IBAN should still be hidden.
+- German national phone numbers such as `0851 1234567` are detected.
+- A built-in list of common diagnoses is hidden in normal mode. Strict mode also hides body measurements (`190 cm`, `72 kg`) and relatives (`his mother`). Places can be listed under `places` in `veil.toml`.
+- `veil eval FILE.jsonl` measures Veil on a test file of fake records. Each line lists text, the pieces that must be hidden (`sensitive`) and the pieces that must stay (`keep`).
+- Two test files are used. `examples/corpus.jsonl` (45 records) was used while writing the rules, so it flatters Veil: normal mode hides 30 of 36 sensitive items (83.3%) with 1 of 41 harmless items hidden by mistake; strict mode hides 35 of 36 (97.2%) with 6 of 41 by mistake. `examples/holdout.jsonl` (31 records) was written before the rules were checked against it and was never tuned to: normal mode hides 20 of 35 (57.1%) and strict mode 28 of 35 (80.0%), with no harmless item hidden by mistake. The holdout numbers are the honest ones. Both files are small and hand-written, so the numbers are a guide, not a guarantee.
+- Still missed: names without a label, most place names, relationships in free text and values such as blood pressure, because there is no pattern to match.
+- Automated tests (40) cover the new rules, the checksum and two guards that the measured quality on both test files does not get worse.

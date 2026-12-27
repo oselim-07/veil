@@ -1,8 +1,11 @@
 [package]
 name = "veil"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
+description = "Hides personal and health data in command output and files before an AI agent reads it"
+repository = "https://github.com/oselim-07/veil"
+readme = "README.md"
 
 [dependencies]
 regex = "1.13.2"

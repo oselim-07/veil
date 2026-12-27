@@ -1,0 +1,45 @@
+{"text": "Contact: max.mustermann@clinic.de", "sensitive": ["max.mustermann@clinic.de"], "keep": ["Contact"]}
+{"text": "Reply to anna.schmidt@example.org or call +49 170 1234567", "sensitive": ["anna.schmidt@example.org", "+49 170 1234567"], "keep": ["Reply to"]}
+{"text": "IBAN: DE89 3704 0044 0532 0130 00", "sensitive": ["DE89 3704 0044 0532 0130 00"], "keep": []}
+{"text": "Konto GB82WEST12345698765432 bei der Bank", "sensitive": ["GB82WEST12345698765432"], "keep": ["bei der Bank"]}
+{"text": "Versichertennummer A123456789, Kasse TK", "sensitive": ["A123456789"], "keep": ["Kasse TK"]}
+{"text": "Geburtsdatum: 03.11.1990", "sensitive": ["03.11.1990"], "keep": []}
+{"text": "born 1985-03-12 in the clinic", "sensitive": ["1985-03-12"], "keep": ["in the clinic"]}
+{"text": "DOB: 22/08/1999", "sensitive": ["22/08/1999"], "keep": []}
+{"text": "login with password=hunter2 and api_key: abc123xyz", "sensitive": ["hunter2", "abc123xyz"], "keep": ["login with"]}
+{"text": "token: ghp_ExampleExampleExample12345", "sensitive": ["ghp_ExampleExampleExample12345"], "keep": []}
+{"text": "Patient: Sabine Weber, Station 4", "sensitive": ["Sabine Weber"], "keep": ["Station 4"]}
+{"text": "Name: Omar Hassan", "sensitive": ["Omar Hassan"], "keep": []}
+{"text": "Vorname: Lena Nachname: Fischer", "sensitive": ["Lena", "Fischer"], "keep": []}
+{"text": "Adresse: Hauptstrasse 12, 94060 Pfarrkirchen", "sensitive": ["Hauptstrasse 12", "94060"], "keep": []}
+{"text": "Address: 12 Baker Street, London NW1", "sensitive": ["Baker Street"], "keep": []}
+{"text": "{\"first_name\": \"Jonas\", \"last_name\": \"Becker\", \"status\": \"active\"}", "sensitive": ["Jonas", "Becker"], "keep": ["\"status\": \"active\""]}
+{"text": "{\"address\": \"Lindenweg 5, 84034 Landshut\", \"plan\": \"basic\"}", "sensitive": ["Lindenweg 5"], "keep": ["\"plan\": \"basic\""]}
+{"text": "Zahlung mit Karte 4111 1111 1111 1111 gültig bis 12/28", "sensitive": ["4111 1111 1111 1111"], "keep": ["gültig bis"]}
+{"text": "Rueckruf unter 0851 1234567 bitte", "sensitive": ["0851 1234567"], "keep": ["Rueckruf unter"]}
+{"text": "Tel. 089/9876543 oder +4915112345678", "sensitive": ["089/9876543", "+4915112345678"], "keep": []}
+{"text": "sent to max@clinic.de, cc anna@clinic.de, bcc lena@clinic.de", "sensitive": ["max@clinic.de", "anna@clinic.de", "lena@clinic.de"], "keep": ["sent to"]}
+{"text": "Frau Meier wurde gestern entlassen", "sensitive": ["Meier"], "keep": ["wurde gestern entlassen"]}
+{"text": "Der Patient klagt ueber Diabetes Typ 2", "sensitive": ["Diabetes"], "keep": ["klagt ueber"]}
+{"text": "She lives next to the old church in Straubing", "sensitive": ["Straubing"], "keep": ["She lives next to"]}
+{"text": "Dr. Schmidt visited his mother yesterday", "sensitive": ["his mother"], "keep": ["visited"]}
+{"text": "Name steht auf dem Befund: Jan Kowalski", "sensitive": ["Jan Kowalski"], "keep": ["Befund"]}
+{"text": "Height 190 cm, weight 100 kg", "sensitive": ["190 cm", "100 kg"], "keep": []}
+{"text": "build finished in 3.2s, 14 tests passed", "sensitive": [], "keep": ["build finished in 3.2s", "14 tests passed"]}
+{"text": "error: could not compile `veil` due to 2 previous errors", "sensitive": [], "keep": ["could not compile", "2 previous errors"]}
+{"text": "version = \"0.5.0\"", "sensitive": [], "keep": ["version = \"0.5.0\""]}
+{"text": "name = \"veil\"", "sensitive": [], "keep": ["name = \"veil\""]}
+{"text": "listening on port 8080", "sensitive": [], "keep": ["listening on port 8080"]}
+{"text": "total: 12345678 bytes written", "sensitive": [], "keep": ["12345678 bytes"]}
+{"text": "Address already in use (os error 98)", "sensitive": [], "keep": ["Address already in use"]}
+{"text": "Patient import finished: 120 records", "sensitive": [], "keep": ["Patient import finished", "120 records"]}
+{"text": "commit 3f2a9c1d8e7b6a5f4c3d2e1f0a9b8c7d6e5f4a3b merged", "sensitive": [], "keep": ["3f2a9c1d8e7b6a5f4c3d2e1f0a9b8c7d6e5f4a3b"]}
+{"text": "connecting to 192.168.0.1 on port 5432", "sensitive": [], "keep": ["192.168.0.1", "5432"]}
+{"text": "order 1234 5678 9012 3456 shipped", "sensitive": [], "keep": ["order", "shipped"]}
+{"text": "2026-11-29 INFO job started", "sensitive": [], "keep": ["INFO job started"]}
+{"text": "2026-11-29 INFO job started", "sensitive": [], "keep": ["2026-11-29"]}
+{"text": "requests per second: 4521", "sensitive": [], "keep": ["requests per second: 4521"]}
+{"text": "see section 3.2 and table 4 for details", "sensitive": [], "keep": ["section 3.2", "table 4"]}
+{"text": "user agent Mozilla/5.0 (X11; Linux x86_64)", "sensitive": [], "keep": ["Mozilla/5.0"]}
+{"text": "file saved as report_final_v2.pdf", "sensitive": [], "keep": ["report_final_v2.pdf"]}
+{"text": "name: veil-test", "sensitive": [], "keep": ["name: veil-test"]}

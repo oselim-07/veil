@@ -1,0 +1,31 @@
+{"text": "Entlassbrief fuer Herrn Thomas Brandt, geb. 03.05.1961", "sensitive": ["Thomas Brandt", "03.05.1961"], "keep": ["Entlassbrief fuer"]}
+{"text": "Kontakt: lisa.hoffmann@praxis-nord.de, Tel +49 170 5551234", "sensitive": ["lisa.hoffmann@praxis-nord.de", "+49 170 5551234"], "keep": ["Kontakt"]}
+{"text": "Versichertennummer K123456789 gueltig bis 12/2027", "sensitive": ["K123456789"], "keep": ["gueltig bis"]}
+{"text": "Patientin Hanna Vogel, Diagnose: Asthma bronchiale", "sensitive": ["Hanna Vogel", "Asthma"], "keep": ["Diagnose"]}
+{"text": "IBAN DE44 5001 0517 5407 3249 31 bitte nicht weitergeben", "sensitive": ["DE44 5001 0517 5407 3249 31"], "keep": ["bitte nicht weitergeben"]}
+{"text": "Anschrift: Hauptstrasse 12, 94034 Passau", "sensitive": ["Hauptstrasse 12, 94034 Passau"], "keep": []}
+{"text": "Rechnung 2024-0042 wurde am 14.02.2025 bezahlt", "sensitive": [], "keep": ["Rechnung 2024-0042", "wurde am"]}
+{"text": "The patient's wife called about the MRI results", "sensitive": ["wife"], "keep": ["called about the MRI results"]}
+{"text": "GET /api/v1/patients?limit=20 returned 200 in 45ms", "sensitive": [], "keep": ["GET /api/v1/patients?limit=20", "returned 200 in 45ms"]}
+{"text": "Mrs. Karen O'Neil lives in Dublin and is allergic to penicillin", "sensitive": ["Karen O'Neil", "Dublin", "penicillin"], "keep": ["lives in", "is allergic to"]}
+{"text": "Blutdruck 140/90, Puls 78", "sensitive": ["140/90"], "keep": ["Blutdruck", "Puls 78"]}
+{"text": "password=Winter2024! host=db.internal", "sensitive": ["Winter2024!"], "keep": ["host=db.internal"]}
+{"text": "Meine Mutter hat Krebs seit 2019", "sensitive": ["Meine Mutter", "Krebs"], "keep": ["seit 2019"]}
+{"text": "Rueckruf unter 0851 987654 erbeten", "sensitive": ["0851 987654"], "keep": ["Rueckruf unter", "erbeten"]}
+{"text": "warning: unused variable `count` in src/lib.rs:88", "sensitive": [], "keep": ["unused variable", "src/lib.rs:88"]}
+{"text": "Sohn Lukas (7 Jahre) wird morgen operiert", "sensitive": ["Lukas"], "keep": ["wird morgen operiert"]}
+{"text": "Date of birth: 1988-09-17", "sensitive": ["1988-09-17"], "keep": []}
+{"text": "Visa 4111 1111 1111 1111 exp 09/27", "sensitive": ["4111 1111 1111 1111"], "keep": ["exp 09/27"]}
+{"text": "Thread pool started with 8 workers", "sensitive": [], "keep": ["Thread pool started with 8 workers"]}
+{"text": "Dr. Weiss meldete Depression und Schlafstoerung", "sensitive": ["Depression", "Schlafstoerung"], "keep": ["meldete"]}
+{"text": "Anna Berger, 54 Jahre, 1,68 m, 72 kg", "sensitive": ["Anna Berger", "72 kg"], "keep": []}
+{"text": "token: ghp_AbCdEf1234567890AbCdEf1234567890Ab", "sensitive": ["ghp_AbCdEf1234567890AbCdEf1234567890Ab"], "keep": []}
+{"text": "Termin am 02.03.2026 um 10:30 Uhr", "sensitive": ["02.03.2026"], "keep": ["um 10:30 Uhr"]}
+{"text": "Listening on 0.0.0.0:8080", "sensitive": [], "keep": ["Listening on", "8080"]}
+{"text": "Er wohnt in Landshut bei seiner Schwester", "sensitive": ["Landshut", "seiner Schwester"], "keep": ["Er wohnt in", "bei"]}
+{"text": "Vorname: Elif, Nachname: Yilmaz", "sensitive": ["Elif", "Yilmaz"], "keep": []}
+{"text": "Cargo.lock updated: 12 packages", "sensitive": [], "keep": ["Cargo.lock updated", "12 packages"]}
+{"text": "send results to dr.m.klein@uniklinik-regensburg.de", "sensitive": ["dr.m.klein@uniklinik-regensburg.de"], "keep": ["send results to"]}
+{"text": "Herr Yusuf ist HIV positiv", "sensitive": ["Yusuf", "HIV"], "keep": ["ist", "positiv"]}
+{"text": "Backup finished at 2026-01-03 02:00, size 4.2 GB", "sensitive": [], "keep": ["Backup finished at", "size 4.2 GB"]}
+{"text": "Mobil: 0171 2345678", "sensitive": ["0171 2345678"], "keep": ["Mobil"]}
